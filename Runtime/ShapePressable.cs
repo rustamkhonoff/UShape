@@ -5,7 +5,7 @@ using UnityEngine.EventSystems;
 using UnityEngine.Serialization;
 using UnityEngine.UI;
 
-namespace RustamKhonoff.UShape
+namespace UShape
 {
     [Serializable]
     public struct ShapePressValue<T>

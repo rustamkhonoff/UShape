@@ -4,7 +4,7 @@ using UnityEngine;
 using UnityEngine.UI;
 using UnityEngine.Scripting.APIUpdating;
 
-namespace RustamKhonoff.UShape
+namespace UShape
 {
     public enum GradientType { Solid, Linear, Radial, Angular, Diamond }
     public enum ShapeFillMode { None, Horizontal, Vertical, Radial }

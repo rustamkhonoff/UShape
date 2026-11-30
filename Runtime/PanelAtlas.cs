@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using Unity.Collections;
 using UnityEngine;
 
-namespace RustamKhonoff.UShape
+namespace UShape
 {
     // A page owns immutable material bindings. StencilMaterial can safely cache copies.
     internal sealed class PanelAtlas

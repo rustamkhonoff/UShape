@@ -5,7 +5,7 @@ using UnityEngine.UI;
 using UnityEngine.UIElements;
 using Button = UnityEngine.UIElements.Button;
 
-namespace RustamKhonoff.UShape.Editor
+namespace UShape
 {
     [CustomEditor(typeof(Shape)), CanEditMultipleObjects]
     public sealed class ShapeEditor : UnityEditor.Editor
@@ -65,8 +65,6 @@ namespace RustamKhonoff.UShape.Editor
             root.styleSheets.Add(stylesheet);
             root.AddToClassList("ushape-inspector");
             root.AddToClassList(EditorGUIUtility.isProSkin ? "ushape-dark" : "ushape-light");
-
-            root.Add(new IMGUIContainer(DrawStyleTransition) { name = "shape-style-transition" });
 
             var tabs = new VisualElement { name = "shape-tabs" };
             tabs.AddToClassList("ushape-tabs");
@@ -145,7 +143,6 @@ namespace RustamKhonoff.UShape.Editor
 
         public override void OnInspectorGUI()
         {
-            DrawStyleTransition();
             int selected = GUILayout.Toolbar(group, Groups);
             if (selected != group) SetGroup(selected);
             DrawGroup(group);
@@ -191,13 +188,6 @@ namespace RustamKhonoff.UShape.Editor
             EditorGUILayout.PropertyField(serializedObject.FindProperty("visualOffset"), OffsetLabel);
         }
 
-        private void DrawStyleTransition()
-        {
-            serializedObject.Update();
-            EditorGUILayout.PropertyField(serializedObject.FindProperty("styleTransitionDuration"), StyleTransition);
-            serializedObject.ApplyModifiedProperties();
-        }
-
         private void DrawInteraction()
         {
             serializedObject.Update();
@@ -236,12 +226,9 @@ namespace RustamKhonoff.UShape.Editor
         private void DrawAppearance()
         {
             EditorGUILayout.PropertyField(serializedObject.FindProperty("m_Color"), BaseColor);
-        }
+            EditorGUILayout.PropertyField(serializedObject.FindProperty("styleTransitionDuration"), StyleTransition);
 
-        private void DrawFill()
-        {
-            DrawSection("Fill");
-            DrawPaint(serializedObject.FindProperty("fill"));
+            DrawSection("Fill Amount");
             var fillMode = serializedObject.FindProperty("fillMode");
             EditorGUILayout.PropertyField(fillMode, new GUIContent("Fill Mode",
                 "Horizontal: left to right. Vertical: bottom to top. Radial: clockwise from the top."));
@@ -276,7 +263,8 @@ namespace RustamKhonoff.UShape.Editor
 
         private void DrawEffects()
         {
-            DrawFill();
+            DrawSection("Fill");
+            DrawPaint(serializedObject.FindProperty("fill"));
 
             DrawSection("Blink");
             var blink = serializedObject.FindProperty("blink");

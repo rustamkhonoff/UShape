@@ -1,7 +1,7 @@
 using Unity.Collections;
 using UnityEngine;
 
-namespace RustamKhonoff.UShape
+namespace UShape
 {
     // Holds one target, regardless of how often the caller changes properties.
     internal sealed class StyleTransition

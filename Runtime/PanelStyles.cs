@@ -2,7 +2,7 @@ using System;
 using System.Collections.Generic;
 using UnityEngine;
 
-namespace RustamKhonoff.UShape
+namespace UShape
 {
     [Serializable]
     public struct PanelStroke : IEquatable<PanelStroke>
