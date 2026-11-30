@@ -17,6 +17,15 @@ namespace RustamKhonoff.UShape.Editor
         private const int PaneFadeOutMs = 85;
 
         private static readonly string[] Groups = { "Appearance", "Edges", "Shadows", "Transform", "Effects" };
+        private static readonly GUIContent StyleTransition = new GUIContent("Style Transition (s)",
+            "Smooths runtime property changes. New targets continue from the visible value.");
+        private static readonly GUIContent RaycastPadding = new GUIContent("Raycast Padding",
+            "Negative values expand the clickable area. Positive values shrink it.");
+        private static readonly GUIContent[] RaycastSides =
+        {
+            new GUIContent("Left"), new GUIContent("Bottom"), new GUIContent("Right"), new GUIContent("Top")
+        };
+        private static readonly string[] VectorAxes = { "x", "y", "z", "w" };
         private static readonly GUIContent BaseColor = new GUIContent("Base Color", "Multiplies all layers and effects.");
         private static readonly GUIContent AllCorners = new GUIContent("All Corners", "Set the same radius on all four corners.");
         private static readonly GUIContent TopLeft = new GUIContent("Top Left");
@@ -56,6 +65,8 @@ namespace RustamKhonoff.UShape.Editor
             root.styleSheets.Add(stylesheet);
             root.AddToClassList("ushape-inspector");
             root.AddToClassList(EditorGUIUtility.isProSkin ? "ushape-dark" : "ushape-light");
+
+            root.Add(new IMGUIContainer(DrawStyleTransition) { name = "shape-style-transition" });
 
             var tabs = new VisualElement { name = "shape-tabs" };
             tabs.AddToClassList("ushape-tabs");
@@ -134,6 +145,7 @@ namespace RustamKhonoff.UShape.Editor
 
         public override void OnInspectorGUI()
         {
+            DrawStyleTransition();
             int selected = GUILayout.Toolbar(group, Groups);
             if (selected != group) SetGroup(selected);
             DrawGroup(group);
@@ -150,6 +162,7 @@ namespace RustamKhonoff.UShape.Editor
                     DrawAppearance();
                     break;
                 case 1:
+                    DrawCornerRadius();
                     DrawStroke("Border", "borderWidth", "border", "borderStroke");
                     DrawStroke("Outline", "outlineWidth", "outline", "outlineStroke");
                     break;
@@ -178,12 +191,35 @@ namespace RustamKhonoff.UShape.Editor
             EditorGUILayout.PropertyField(serializedObject.FindProperty("visualOffset"), OffsetLabel);
         }
 
+        private void DrawStyleTransition()
+        {
+            serializedObject.Update();
+            EditorGUILayout.PropertyField(serializedObject.FindProperty("styleTransitionDuration"), StyleTransition);
+            serializedObject.ApplyModifiedProperties();
+        }
+
         private void DrawInteraction()
         {
             serializedObject.Update();
             EditorGUILayout.PropertyField(serializedObject.FindProperty("m_RaycastTarget"));
+            DrawRaycastPadding();
             EditorGUILayout.PropertyField(serializedObject.FindProperty("m_Maskable"));
             serializedObject.ApplyModifiedProperties();
+        }
+
+        private void DrawRaycastPadding()
+        {
+            var padding = serializedObject.FindProperty("m_RaycastPadding");
+            var row = EditorGUILayout.GetControlRect();
+            using (new EditorGUI.PropertyScope(row, RaycastPadding, padding))
+                padding.isExpanded = EditorGUI.Foldout(row, padding.isExpanded, RaycastPadding, true);
+
+            if (!padding.isExpanded) return;
+            using (new EditorGUI.IndentLevelScope())
+            {
+                for (int i = 0; i < RaycastSides.Length; i++)
+                    EditorGUILayout.PropertyField(padding.FindPropertyRelative(VectorAxes[i]), RaycastSides[i]);
+            }
         }
 
         private static void DrawSection(string label)
@@ -199,17 +235,22 @@ namespace RustamKhonoff.UShape.Editor
 
         private void DrawAppearance()
         {
-            DrawSection("Fill");
             EditorGUILayout.PropertyField(serializedObject.FindProperty("m_Color"), BaseColor);
+        }
+
+        private void DrawFill()
+        {
+            DrawSection("Fill");
             DrawPaint(serializedObject.FindProperty("fill"));
             var fillMode = serializedObject.FindProperty("fillMode");
             EditorGUILayout.PropertyField(fillMode, new GUIContent("Fill Mode",
                 "Horizontal: left to right. Vertical: bottom to top. Radial: clockwise from the top."));
             if (fillMode.hasMultipleDifferentValues || fillMode.intValue != (int)ShapeFillMode.None)
                 EditorGUILayout.PropertyField(serializedObject.FindProperty("fillAmount"));
-            EditorGUILayout.PropertyField(serializedObject.FindProperty("styleTransitionDuration"),
-                new GUIContent("Style Transition (s)", "Smooths runtime property changes. New targets continue from the visible value."));
+        }
 
+        private void DrawCornerRadius()
+        {
             DrawSection("Corner Radius");
             var radii = serializedObject.FindProperty("cornerRadii");
             var value = radii.vector4Value;
@@ -235,6 +276,8 @@ namespace RustamKhonoff.UShape.Editor
 
         private void DrawEffects()
         {
+            DrawFill();
+
             DrawSection("Blink");
             var blink = serializedObject.FindProperty("blink");
             var enabled = blink.FindPropertyRelative("enabled");
