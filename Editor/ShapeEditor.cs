@@ -228,7 +228,8 @@ namespace UShape
             EditorGUILayout.PropertyField(serializedObject.FindProperty("m_Color"), BaseColor);
             EditorGUILayout.PropertyField(serializedObject.FindProperty("styleTransitionDuration"), StyleTransition);
 
-            DrawSection("Fill Amount");
+            DrawSection("Fill");
+            DrawPaint(serializedObject.FindProperty("fill"));
             var fillMode = serializedObject.FindProperty("fillMode");
             EditorGUILayout.PropertyField(fillMode, new GUIContent("Fill Mode",
                 "Horizontal: left to right. Vertical: bottom to top. Radial: clockwise from the top."));
@@ -263,9 +264,6 @@ namespace UShape
 
         private void DrawEffects()
         {
-            DrawSection("Fill");
-            DrawPaint(serializedObject.FindProperty("fill"));
-
             DrawSection("Blink");
             var blink = serializedObject.FindProperty("blink");
             var enabled = blink.FindPropertyRelative("enabled");
