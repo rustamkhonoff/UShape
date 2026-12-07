@@ -2,7 +2,8 @@ Shader "RustamKhonoff/UShape"
 {
     Properties
     {
-        [PerRendererData] _MainTex ("Gradients", 2D) = "white" {}
+        [PerRendererData] _MainTex ("Texture", 2D) = "white" {}
+        [HideInInspector] _GradientTex ("Gradients", 2D) = "white" {}
         _StyleTex ("Styles", 2D) = "white" {}
         [HideInInspector] _SpriteField ("Sprite Distance Field", 2D) = "white" {}
         [HideInInspector] _SpriteArt ("Sprite Artwork", 2D) = "white" {}
@@ -80,7 +81,7 @@ Shader "RustamKhonoff/UShape"
                 UNITY_VERTEX_OUTPUT_STEREO
             };
 
-            sampler2D _StyleTex, _MainTex;
+            sampler2D _StyleTex, _GradientTex;
             #ifdef USHAPE_SPRITE
             sampler2D _SpriteField, _SpriteArt;
             float4 _SpriteMetrics;
@@ -468,7 +469,7 @@ Shader "RustamKhonoff/UShape"
                 t = type == 3u ? frac(t + spec.y) : saturate(t + spec.y);
                 float x = t * 255.;
                 if ((rampFlags & 8u) != 0u) x = floor(x + .5);
-                return tex2Dlod(_MainTex, float4((x + .5) / 256., (slot * 3. + lane + .5) / 192., 0, 0)) * tint;
+                return tex2Dlod(_GradientTex, float4((x + .5) / 256., (slot * 3. + lane + .5) / 192., 0, 0)) * tint;
             }
 
             half4 sampleStrokePaint(Varyings i, float slot, float lane, half4 tint, float4 spec)

@@ -62,7 +62,8 @@ namespace UShape
             };
             Material = new Material(shader) { name = "UShape Batch", hideFlags = HideFlags.HideAndDontSave };
             Material.SetTexture("_StyleTex", styles);
-            Material.SetTexture("_MainTex", ramps);
+            // CanvasRenderer can replace _MainTex. Keep the shared ramps on the material.
+            Material.SetTexture("_GradientTex", ramps);
         }
 
         public static PanelAtlas Acquire(out int slot)
