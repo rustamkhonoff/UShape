@@ -9,6 +9,8 @@ namespace UShape
         public bool enabled;
         public T value;
 
+        internal T Or(T fallback) => enabled ? value : fallback;
+
         public static implicit operator ShapeStyleValue<T>(T value) =>
             new ShapeStyleValue<T> { enabled = true, value = value };
     }
@@ -59,128 +61,111 @@ namespace UShape
 
         private static readonly IBinding[] Bindings =
         {
-            Value(static (ShapeStyle s) => ref s.baseColor, static s => s.BaseColor, static (s, v) => s.BaseColor = v),
+            Value(static (ShapeStyle s) => ref s.baseColor, static (s, v) => s.BaseColor = v),
             Paint(static (ShapeStyle s) => ref s.fill, static s => s.Fill, static (s, v) => s.Fill = v),
-            PaintColor(static (ShapeStyle s) => ref s.fillColor, static (ShapeStyle s) => ref s.fill,
+            PaintColor(static (ShapeStyle s) => ref s.fillColor, static s => s.fill.enabled,
                 static s => s.Fill, static (s, v) => s.Fill = v),
-            Value(static (ShapeStyle s) => ref s.fillMode, static s => s.FillMode, static (s, v) => s.FillMode = v),
-            Value(static (ShapeStyle s) => ref s.fillAmount, static s => s.FillAmount, static (s, v) => s.FillAmount = v),
-            Value(static (ShapeStyle s) => ref s.cornerRadii, static s => s.CornerRadii, static (s, v) => s.CornerRadii = v),
-            Value(static (ShapeStyle s) => ref s.borderWidth, static s => s.BorderWidth, static (s, v) => s.BorderWidth = v),
-            Value(static (ShapeStyle s) => ref s.borderSides, static s => s.BorderSides, static (s, v) => s.BorderSides = v),
+            Value(static (ShapeStyle s) => ref s.fillMode, static (s, v) => s.FillMode = v),
+            Value(static (ShapeStyle s) => ref s.fillAmount, static (s, v) => s.FillAmount = v),
+            Value(static (ShapeStyle s) => ref s.cornerRadii, static (s, v) => s.CornerRadii = v),
+            Value(static (ShapeStyle s) => ref s.borderWidth, static (s, v) => s.BorderWidth = v),
+            Value(static (ShapeStyle s) => ref s.borderSides, static (s, v) => s.BorderSides = v),
             Paint(static (ShapeStyle s) => ref s.border, static s => s.Border, static (s, v) => s.Border = v),
-            PaintColor(static (ShapeStyle s) => ref s.borderColor, static (ShapeStyle s) => ref s.border,
+            PaintColor(static (ShapeStyle s) => ref s.borderColor, static s => s.border.enabled,
                 static s => s.Border, static (s, v) => s.Border = v),
-            Value(static (ShapeStyle s) => ref s.borderStroke, static s => s.BorderStroke, static (s, v) => s.BorderStroke = v),
-            Value(static (ShapeStyle s) => ref s.outlineWidth, static s => s.OutlineWidth, static (s, v) => s.OutlineWidth = v),
+            Value(static (ShapeStyle s) => ref s.borderStroke, static (s, v) => s.BorderStroke = v),
+            Value(static (ShapeStyle s) => ref s.outlineWidth, static (s, v) => s.OutlineWidth = v),
             Paint(static (ShapeStyle s) => ref s.outline, static s => s.Outline, static (s, v) => s.Outline = v),
-            PaintColor(static (ShapeStyle s) => ref s.outlineColor, static (ShapeStyle s) => ref s.outline,
+            PaintColor(static (ShapeStyle s) => ref s.outlineColor, static s => s.outline.enabled,
                 static s => s.Outline, static (s, v) => s.Outline = v),
-            Value(static (ShapeStyle s) => ref s.outlineStroke, static s => s.OutlineStroke, static (s, v) => s.OutlineStroke = v),
-            Binding(static (ShapeStyle s) => ref s.outerShadows,
-                static (s, old) => s.CaptureShadowStack(old, true), static (s, v) => s.ApplyShadowStack(v, true)),
-            Binding(static (ShapeStyle s) => ref s.innerShadows,
-                static (s, old) => s.CaptureShadowStack(old, false), static (s, v) => s.ApplyShadowStack(v, false)),
-            Value(static (ShapeStyle s) => ref s.visualScale, static s => s.Scale, static (s, v) => s.Scale = v, true),
-            Value(static (ShapeStyle s) => ref s.visualOffset, static s => s.VisualOffset, static (s, v) => s.VisualOffset = v, true),
-            Value(static (ShapeStyle s) => ref s.pointer, static s => s.Pointer, static (s, v) => s.Pointer = v),
-            Value(static (ShapeStyle s) => ref s.blink, static s => s.Blink, static (s, v) => s.Blink = v)
+            Value(static (ShapeStyle s) => ref s.outlineStroke, static (s, v) => s.OutlineStroke = v),
+            Value(static (ShapeStyle s) => ref s.outerShadows, static (s, v) => s.ApplyShadowStack(v, true)),
+            Value(static (ShapeStyle s) => ref s.innerShadows, static (s, v) => s.ApplyShadowStack(v, false)),
+            Value(static (ShapeStyle s) => ref s.visualScale, static (s, v) => s.Scale = v),
+            Value(static (ShapeStyle s) => ref s.visualOffset, static (s, v) => s.VisualOffset = v),
+            Value(static (ShapeStyle s) => ref s.pointer, static (s, v) => s.Pointer = v),
+            Value(static (ShapeStyle s) => ref s.blink, static (s, v) => s.Blink = v)
         };
 
-        internal void ApplyTo(Shape shape, bool includeTransform = true)
+        internal void ApplyTo(Shape shape)
         {
             foreach (var binding in Bindings)
-                binding.Apply(shape, this, includeTransform);
+                binding.Apply(shape, this);
         }
 
-        internal void CaptureOverrides(Shape shape, ShapeStyle destination)
+        internal void Resolve(ShapeStyle external, ShapeStyle hovered, ShapeStyle pressed)
         {
             foreach (var binding in Bindings)
-                binding.Capture(shape, this, destination);
-        }
-
-        internal void RestoreOverrides(Shape shape)
-        {
-            foreach (var binding in Bindings)
-            {
-                binding.Apply(shape, this, false);
-                binding.Clear(this);
-            }
+                binding.Resolve(this, external, hovered, pressed);
         }
 
         private interface IBinding
         {
-            void Apply(Shape shape, ShapeStyle source, bool includeTransform);
-            void Capture(Shape shape, ShapeStyle source, ShapeStyle destination);
-            void Clear(ShapeStyle source);
+            void Apply(Shape shape, ShapeStyle source);
+            void Resolve(ShapeStyle destination, ShapeStyle external, ShapeStyle hovered, ShapeStyle pressed);
         }
 
         private sealed class StyleBinding<T> : IBinding
         {
             private readonly Field<T> field;
-            private readonly Func<Shape, T, T> read;
             private readonly Action<Shape, T> write;
-            private readonly bool transform;
-            private readonly Action<Shape, ShapeStyle> capture;
+            private readonly Func<ShapeStyle, bool> replacesLowerField;
 
-            public StyleBinding(Field<T> field, Func<Shape, T, T> read, Action<Shape, T> write,
-                bool transform = false, Action<Shape, ShapeStyle> capture = null)
+            public StyleBinding(Field<T> field, Action<Shape, T> write, Func<ShapeStyle, bool> replacesLowerField = null)
             {
                 this.field = field;
-                this.read = read;
                 this.write = write;
-                this.transform = transform;
-                this.capture = capture;
+                this.replacesLowerField = replacesLowerField;
             }
 
-            public void Apply(Shape shape, ShapeStyle source, bool includeTransform)
+            public void Apply(Shape shape, ShapeStyle source)
             {
                 ref var value = ref field(source);
-                if (value.enabled && (!transform || includeTransform)) write(shape, value.value);
+                if (value.enabled) write(shape, value.value);
             }
 
-            public void Capture(Shape shape, ShapeStyle source, ShapeStyle destination)
+            public void Resolve(ShapeStyle destination, ShapeStyle external, ShapeStyle hovered, ShapeStyle pressed)
             {
-                if (transform || !field(source).enabled) return;
-                if (capture != null) capture(shape, destination);
-                else Save(ref field(destination), shape, read);
+                ref var value = ref field(destination);
+                if (TryResolve(pressed, ref value) || TryResolve(hovered, ref value) || TryResolve(external, ref value))
+                    return;
+                value = default;
             }
 
-            public void Clear(ShapeStyle source) => field(source).enabled = false;
+            private bool TryResolve(ShapeStyle source, ref ShapeStyleValue<T> value)
+            {
+                if (source == null) return false;
+                ref var candidate = ref field(source);
+                if (candidate.enabled)
+                {
+                    value = candidate;
+                    return true;
+                }
+
+                // A whole-paint override replaces the lower layers' color, too.
+                if (replacesLowerField == null || !replacesLowerField(source)) return false;
+                value = default;
+                return true;
+            }
         }
 
-        private static void Save<T>(ref ShapeStyleValue<T> value, Shape shape, Func<Shape, T, T> read)
-        {
-            if (!value.enabled) value = read(shape, value.value);
-        }
-
-        private static IBinding Binding<T>(Field<T> field, Func<Shape, T, T> get, Action<Shape, T> set) =>
-            new StyleBinding<T>(field, get, set);
-
-        private static IBinding Value<T>(Field<T> field, Func<Shape, T> get, Action<Shape, T> set, bool transform = false) =>
-            new StyleBinding<T>(field, (shape, _) => get(shape), set, transform);
+        private static IBinding Value<T>(Field<T> field, Action<Shape, T> set) => new StyleBinding<T>(field, set);
 
         private static IBinding Paint(Field<PanelPaint> field, Func<Shape, PanelPaint> get, Action<Shape, PanelPaint> set) =>
-            new StyleBinding<PanelPaint>(field, (shape, old) => ApplyPaint(old, get(shape)),
-                (shape, value) => set(shape, ApplyPaint(get(shape), value)));
+            new StyleBinding<PanelPaint>(field, (shape, value) => set(shape, ApplyPaint(get(shape), value)));
 
-        private static IBinding PaintColor(Field<Color> field, Field<PanelPaint> paint,
-            Func<Shape, PanelPaint> get, Action<Shape, PanelPaint> set)
-        {
-            Func<Shape, PanelPaint, PanelPaint> savePaint = (shape, old) => ApplyPaint(old, get(shape));
-            return new StyleBinding<Color>(field, null,
-                (shape, value) =>
+        private static IBinding PaintColor(Field<Color> field, Func<ShapeStyle, bool> replacesPaint,
+            Func<Shape, PanelPaint> get, Action<Shape, PanelPaint> set) =>
+            new StyleBinding<Color>(field, (shape, value) =>
+            {
+                var target = get(shape);
+                if (target == null)
                 {
-                    var target = get(shape);
-                    if (target == null)
-                    {
-                        target = new PanelPaint();
-                        set(shape, target);
-                    }
-                    target.Color = value;
-                },
-                capture: (shape, destination) => Save(ref paint(destination), shape, savePaint));
-        }
+                    target = new PanelPaint();
+                    set(shape, target);
+                }
+                target.Color = value;
+            }, replacesPaint);
 
         private static PanelPaint ApplyPaint(PanelPaint destination, PanelPaint source)
         {

@@ -207,18 +207,18 @@ namespace UShape
 
         private void WriteTargets(Shape element, int slot, StyleRow row)
         {
-            var r = element.cornerRadii;
+            var r = element.RenderCornerRadii;
             var radii = new Color(Mathf.Max(0, r.x), Mathf.Max(0, r.y), Mathf.Max(0, r.z), Mathf.Max(0, r.w));
-            var fillGradient = GetGradient(element.fill);
+            var fillGradient = GetGradient(element.RenderFill);
             var sprite = element as SpriteShape;
-            bool hasPointer = !sprite && element.pointer.IsVisible;
+            bool hasPointer = !sprite && element.RenderPointer.IsVisible;
             int flags = (fillGradient != null ? 4 : 0)
                 | (radii.r == radii.g && radii.r == radii.b && radii.r == radii.a ? 8 : 0)
                 | (hasPointer ? 16 : 0);
             if (sprite && sprite.UseSpriteColors) flags |= 1 << 16;
             if (!sprite)
             {
-                var sides = element.BorderSides;
+                var sides = element.RenderBorderSides;
                 row.Set(StyleTransition.BorderSidesEntry, new Color(
                     (sides & ShapeBorderSides.Left) != 0 ? 1 : 0,
                     (sides & ShapeBorderSides.Bottom) != 0 ? 1 : 0,
@@ -227,39 +227,39 @@ namespace UShape
             }
 
             // Four bits per stroke: two for pattern, two for motion.
-            flags |= EncodeStroke(element.borderWidth, element.borderStroke, row, BorderStrokeEntry) << 5;
-            flags |= EncodeStroke(element.outlineWidth, element.outlineStroke, row, OutlineStrokeEntry) << 9;
+            flags |= EncodeStroke(element.RenderBorderWidth, element.RenderBorderStroke, row, BorderStrokeEntry) << 5;
+            flags |= EncodeStroke(element.RenderOutlineWidth, element.RenderOutlineStroke, row, OutlineStrokeEntry) << 9;
             if (element.HasLiveBlink)
             {
                 flags |= 1 << 13;
-                var blink = element.Blink;
+                var blink = element.RenderBlink;
                 float angle = blink.angle * Mathf.Deg2Rad;
                 row.Set(BlinkEntry, new Color(Mathf.Cos(angle), Mathf.Sin(angle), blink.width * .5f, Mathf.Max(0, blink.blur)));
                 row.Set(BlinkEntry + 1, ToWorkingColorSpace(blink.color));
                 row.Set(BlinkEntry + 2, new Color(element.BlinkEpoch + Mathf.Max(0, blink.initialDelay),
                     Mathf.Max(.01f, blink.duration), Mathf.Max(0, blink.interval), 0));
             }
-            flags |= (int)element.FillMode << 14;
-            row.Set(StyleTransition.FillAmountEntry, new Color(element.FillAmount, 0, 0, 0));
+            flags |= (int)element.RenderFillMode << 14;
+            row.Set(StyleTransition.FillAmountEntry, new Color(element.RenderFillAmount, 0, 0, 0));
 
-            int outerCount = WriteShadows(row, OuterShadowStart, element.outerShadow, element.GetExtraShadows(true), false, out _);
-            int innerCount = WriteShadows(row, InnerShadowStart, element.innerShadow, element.GetExtraShadows(false), true, out Vector4 innerReach);
+            int outerCount = WriteShadows(row, OuterShadowStart, element, true, out _);
+            int innerCount = WriteShadows(row, InnerShadowStart, element, false, out Vector4 innerReach);
             if (innerCount > 0)
                 row.Set(InnerReachEntry, new Color(innerReach.x, innerReach.y, innerReach.z, innerReach.w));
 
             if (hasPointer)
             {
-                var pointer = element.pointer;
+                var pointer = element.RenderPointer;
                 row.Set(PointerEntry, new Color((float)pointer.side, Mathf.Clamp01(pointer.position), pointer.width, pointer.height));
             }
             // Each count fits in three bits. The shader only visits enabled and visible layers.
             int shadowCounts = outerCount | (innerCount << 3);
 
             row.Set(0, radii);
-            row.Set(1, new Color(Mathf.Max(0, element.borderWidth), Mathf.Max(0, element.outlineWidth), flags, shadowCounts));
-            WritePaint(row, 2, slot, 0, element.fill, fillGradient);
-            WritePaint(row, 5, slot, 1, element.border, GetGradient(element.border));
-            WritePaint(row, 8, slot, 2, element.outline, GetGradient(element.outline));
+            row.Set(1, new Color(Mathf.Max(0, element.RenderBorderWidth), Mathf.Max(0, element.RenderOutlineWidth), flags, shadowCounts));
+            WritePaint(row, 2, slot, 0, element.RenderFill, element.RenderFillColor, fillGradient);
+            WritePaint(row, 5, slot, 1, element.RenderBorder, element.RenderBorderColor, GetGradient(element.RenderBorder));
+            WritePaint(row, 8, slot, 2, element.RenderOutline, element.RenderOutlineColor, GetGradient(element.RenderOutline));
         }
 
         private static int EncodeStroke(float width, PanelStroke stroke, StyleRow row, int entry)
@@ -310,9 +310,9 @@ namespace UShape
         }
 
         private void WritePaint(StyleRow row, int index, int slot, int layer,
-            PanelPaint paint, Gradient gradient)
+            PanelPaint paint, Color tint, Gradient gradient)
         {
-            row.Set(index, ToWorkingColorSpace(paint?.color ?? Color.white));
+            row.Set(index, ToWorkingColorSpace(tint));
             if (gradient == null)
             {
                 row.Set(index + 1, Color.clear);
@@ -346,27 +346,17 @@ namespace UShape
             rampsDirty = true;
         }
 
-        private int WriteShadows(StyleRow row, int start, PanelShadow first, IReadOnlyList<PanelShadow> extra,
-            bool trackInnerReach, out Vector4 reach)
+        private int WriteShadows(StyleRow row, int start, Shape element, bool outer, out Vector4 reach)
         {
             int count = 0;
             reach = Vector4.zero;
-            if (Shape.HasShadow(first))
-            {
-                WriteShadow(row, start, first);
-                if (trackInnerReach) IncludeInnerReach(ref reach, first);
-                count++;
-            }
-
-            if (extra == null) return count;
-
-            int limit = Mathf.Min(extra.Count, Shape.MaxShadowsPerType - 1);
+            int limit = element.RenderShadowCount(outer);
             for (int i = 0; i < limit; i++)
             {
-                var layer = extra[i];
+                var layer = element.RenderShadow(outer, i);
                 if (!Shape.HasShadow(layer)) continue;
                 WriteShadow(row, start + count * 2, layer);
-                if (trackInnerReach) IncludeInnerReach(ref reach, layer);
+                if (!outer) IncludeInnerReach(ref reach, layer);
                 count++;
             }
             return count;

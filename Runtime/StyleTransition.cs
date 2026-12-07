@@ -16,7 +16,7 @@ namespace UShape
         private const int InnerReach = 28;
         private const int BorderStroke = 29;
         private const int OutlineStroke = 30;
-        private const float SettleRate = 4.6051702f; // 99% of the distance over the configured duration.
+        internal const float SettleRate = 4.6051702f; // 99% of the distance over the configured duration.
 
         internal readonly Color[] Target = new Color[RowWidth];
         private ulong moving;

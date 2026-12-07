@@ -25,13 +25,10 @@ namespace UShape
 
         private Selectable selectable;
         private Shape activeTarget;
-        private ShapeStyle normal;
         private int? pressedPointer;
         private bool inside;
         private Shape animatedShape;
         private Coroutine motion;
-        private Vector2 currentScale, goalScale;
-        private Vector2 currentVisualOffset, goalVisualOffset;
         private Vector2 currentRectOffset, goalRectOffset;
         private Vector2 rectBasePosition;
         private bool hasRectBase;
@@ -99,45 +96,9 @@ namespace UShape
                 }
                 activeTarget.StylePressable = this;
             }
+            if (interacting)
+                activeTarget.SetInteractionStyles(HoverStyle, pressedPointer.HasValue ? PressStyle : null);
             ApplyTransform(interacting);
-            if (interacting) ApplyOverrides(activeTarget);
-        }
-
-        internal void ApplyBaseStyle(Shape shape, ShapeStyle style)
-        {
-            if (activeTarget != shape)
-            {
-                style.ApplyTo(shape);
-                return;
-            }
-
-            normal?.RestoreOverrides(shape);
-            var previousScale = shape.Scale;
-            var previousOffset = shape.VisualOffset;
-            style.ApplyTo(shape);
-            bool interacting = inside && CanInteract();
-            if (interacting) ApplyOverrides(shape);
-            if (animatedShape == shape)
-            {
-                if (HoverStyle?.visualScale.enabled == true || PressStyle?.visualScale.enabled == true)
-                    currentScale += previousScale - shape.Scale;
-                if (HoverStyle?.visualOffset.enabled == true || PressStyle?.visualOffset.enabled == true)
-                    currentVisualOffset += previousOffset - shape.VisualOffset;
-                shape.SetPressTransform(currentScale, currentVisualOffset);
-            }
-            ApplyTransform(interacting);
-        }
-
-        private void ApplyOverrides(Shape shape)
-        {
-            normal ??= new ShapeStyle();
-            normal.RestoreOverrides(shape);
-            var hover = HoverStyle;
-            var press = pressedPointer.HasValue ? PressStyle : null;
-            hover?.CaptureOverrides(shape, normal);
-            press?.CaptureOverrides(shape, normal);
-            hover?.ApplyTo(shape, false);
-            press?.ApplyTo(shape, false);
         }
 
         private void ResetInteraction()
@@ -152,23 +113,14 @@ namespace UShape
         {
             if (!ReferenceEquals(animatedShape, null) && (!animatedShape || animatedShape != target))
                 ClearTransform();
-            var hover = HoverStyle;
-            var pressedStyle = PressStyle;
             if (!animatedShape)
             {
-                if (!interacting || !target) return;
-                if (!(hover?.visualScale.enabled ?? false) && !(pressedStyle?.visualScale.enabled ?? false) &&
-                    !(hover?.visualOffset.enabled ?? false) && !(pressedStyle?.visualOffset.enabled ?? false) &&
-                    !hoveredRectOffset.enabled && !pressedRectOffset.enabled) return;
+                if (!interacting || !target || (!hoveredRectOffset.enabled && !pressedRectOffset.enabled)) return;
                 animatedShape = target;
             }
 
             restoringTransform = !interacting;
             bool press = interacting && pressedPointer.HasValue;
-            var scale = animatedShape.Scale;
-            var offset = animatedShape.VisualOffset;
-            goalScale = Resolve(hover?.visualScale ?? default, pressedStyle?.visualScale ?? default, scale, interacting, press) - scale;
-            goalVisualOffset = Resolve(hover?.visualOffset ?? default, pressedStyle?.visualOffset ?? default, offset, interacting, press) - offset;
             goalRectOffset = Resolve(hoveredRectOffset, pressedRectOffset, Vector2.zero, interacting, press);
             if (!hasRectBase && !goalRectOffset.Equals(Vector2.zero))
             {
@@ -177,8 +129,7 @@ namespace UShape
                 hasRectBase = true;
             }
             motionDuration = animatedShape.StyleTransitionDuration;
-            if (motionDuration <= 0f || (currentScale.Equals(goalScale) &&
-                currentVisualOffset.Equals(goalVisualOffset) && currentRectOffset.Equals(goalRectOffset)))
+            if (motionDuration <= 0f || currentRectOffset.Equals(goalRectOffset))
             {
                 if (motion != null) StopCoroutine(motion);
                 motion = null;
@@ -201,9 +152,6 @@ namespace UShape
                 yield return null;
                 if (!animatedShape || Time.unscaledTimeAsDouble >= finishAt) break;
                 float step = 1f - Mathf.Exp(-4.60517f * Time.unscaledDeltaTime / motionDuration);
-                currentScale = Vector2.LerpUnclamped(currentScale, goalScale, step);
-                currentVisualOffset = Vector2.LerpUnclamped(currentVisualOffset, goalVisualOffset, step);
-                animatedShape.SetPressTransform(currentScale, currentVisualOffset);
                 if (hasRectBase)
                     ApplyRectOffset(Vector2.LerpUnclamped(currentRectOffset, goalRectOffset, step));
             }
@@ -218,9 +166,6 @@ namespace UShape
                 ClearTransform();
                 return;
             }
-            currentScale = goalScale;
-            currentVisualOffset = goalVisualOffset;
-            animatedShape.SetPressTransform(currentScale, currentVisualOffset);
             if (hasRectBase)
             {
                 ApplyRectOffset(goalRectOffset);
@@ -241,21 +186,19 @@ namespace UShape
             motion = null;
             if (animatedShape)
             {
-                animatedShape.SetPressTransform(Vector2.zero, Vector2.zero);
                 if (hasRectBase) ApplyRectOffset(Vector2.zero);
             }
             hasRectBase = false;
             animatedShape = null;
-            currentScale = Vector2.zero;
-            currentVisualOffset = currentRectOffset = Vector2.zero;
+            currentRectOffset = Vector2.zero;
         }
 
         private void Restore()
         {
-            if (activeTarget)
+            if (activeTarget && activeTarget.StylePressable == this)
             {
-                normal?.RestoreOverrides(activeTarget);
-                if (activeTarget.StylePressable == this) activeTarget.StylePressable = null;
+                activeTarget.SetInteractionStyles(null, null);
+                activeTarget.StylePressable = null;
             }
             activeTarget = null;
         }

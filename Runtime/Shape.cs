@@ -64,7 +64,7 @@ namespace UShape
             set
             {
                 float duration = Mathf.Max(0, value);
-                if (!StyleValue.Set(ref styleTransitionDuration, duration) || transition?.IsRunning != true) return;
+                if (!StyleValue.Set(ref styleTransitionDuration, duration) || !HasTransition) return;
                 if (duration == 0) Refresh();
                 else QueueStyleUpdate(false);
             }
@@ -74,14 +74,19 @@ namespace UShape
         private Vector2 visualScale = Vector2.one;
         [SerializeField, Tooltip("Offset of the drawn shape, in local UI units.")]
         private Vector2 visualOffset;
-        private Vector2 pressScaleOffset;
-        private Vector2 pressOffset;
+        private Vector4 renderedTransform;
+        private Vector4 targetTransform;
+        private bool hasLayerTransform;
+        private bool transformMoving;
+        private double transformLastTick;
+        private double transformEndsAt;
+        private float transformDuration;
 
         /// <summary>Scale of the drawn shape around its center.</summary>
         public Vector2 Scale
         {
             get => visualScale;
-            set { if (StyleValue.Set(ref visualScale, value)) SetVerticesDirty(); }
+            set { if (StyleValue.Set(ref visualScale, value)) OnVisualTransformChanged(); }
         }
 
         /// <summary>Anchored position of the UI object and its hierarchy.</summary>
@@ -95,14 +100,13 @@ namespace UShape
         public Vector2 VisualOffset
         {
             get => visualOffset;
-            set { if (StyleValue.Set(ref visualOffset, value)) SetVerticesDirty(); }
+            set { if (StyleValue.Set(ref visualOffset, value)) OnVisualTransformChanged(); }
         }
 
-        internal void SetPressTransform(Vector2 scaleOffset, Vector2 offset)
+        private void OnVisualTransformChanged()
         {
-            bool scaleChanged = StyleValue.Set(ref pressScaleOffset, scaleOffset);
-            bool offsetChanged = StyleValue.Set(ref pressOffset, offset);
-            if (scaleChanged || offsetChanged) SetVerticesDirty();
+            if (hasLayerTransform || transformMoving) QueueStyleUpdate(false);
+            else SetVerticesDirty();
         }
 
         public Color BaseColor { get => color; set => color = value; }
@@ -125,19 +129,7 @@ namespace UShape
         public float OutlinePhase { get => outlineStroke.phase; set => SetVisual(ref outlineStroke.phase, value); }
         public PanelPointer Pointer { get => pointer; set => SetVisual(ref pointer, value, true); }
         public float PointerPosition { get => pointer.position; set => SetVisual(ref pointer.position, Mathf.Clamp01(value)); }
-        public PanelBlink Blink
-        {
-            get => blink;
-            set
-            {
-                if (blink.enabled != value.enabled)
-                {
-                    wasBlinkEnabled = value.enabled;
-                    blinkEpoch = Time.unscaledTime;
-                }
-                SetVisual(ref blink, value);
-            }
-        }
+        public PanelBlink Blink { get => blink; set => SetVisual(ref blink, value); }
 
         /// <summary>Restarts the Blink clock, including its initial delay.</summary>
         public void RestartBlink()
@@ -164,8 +156,6 @@ namespace UShape
         /// <summary>Layers behind innerShadow, listed from front to back.</summary>
         public List<PanelShadow> AdditionalInnerShadows => extraInnerShadows ??= new List<PanelShadow>();
 
-        internal IReadOnlyList<PanelShadow> GetExtraShadows(bool outer) => outer ? extraOuterShadows : extraInnerShadows;
-
         private PanelAtlas atlas;
         private int slot = -1;
         private bool styleDirty = true;
@@ -186,6 +176,93 @@ namespace UShape
         private bool wasBlinkEnabled;
         [SerializeField] private List<ShapeStylePreset> styles;
         internal ShapePressable StylePressable { get; set; }
+        private ShapeStyle overrideStyle;
+        private ShapeStyle hoveredStyle;
+        private ShapeStyle pressedStyle;
+        private ShapeStyle resolvedStyle;
+        private ShapeStyle activeLayers;
+        private bool HasTransition => transition?.IsRunning == true || transformMoving;
+
+        /// <summary>Overrides enabled fields of the base style. Interaction styles take priority.</summary>
+        public ShapeStyle OverrideStyle
+        {
+            get => overrideStyle;
+            set
+            {
+                if (overrideStyle == null && value == null) return;
+                overrideStyle = value;
+                OnLayersChanged();
+            }
+        }
+
+        internal void SetInteractionStyles(ShapeStyle hovered, ShapeStyle pressed)
+        {
+            if (hoveredStyle == null && pressedStyle == null && hovered == null && pressed == null) return;
+            hoveredStyle = hovered;
+            pressedStyle = pressed;
+            OnLayersChanged();
+        }
+
+        private void OnLayersChanged()
+        {
+            observersNeedSync = true;
+            QueueStyleUpdate(true);
+        }
+
+        private void ResolveLayers()
+        {
+            var previousTint = RenderTint;
+            if (overrideStyle == null && hoveredStyle == null && pressedStyle == null)
+            {
+                activeLayers?.Resolve(null, null, null);
+                activeLayers = null;
+            }
+            else
+            {
+                resolvedStyle ??= new ShapeStyle();
+                resolvedStyle.Resolve(overrideStyle, hoveredStyle, pressedStyle);
+                activeLayers = resolvedStyle;
+            }
+            if (!previousTint.Equals(RenderTint)) DirtyStyleGeometry();
+        }
+
+        private static T Resolve<T>(ShapeStyleValue<T>? value, T fallback) =>
+            value.HasValue ? value.Value.Or(fallback) : fallback;
+
+        private Color RenderTint => Resolve(activeLayers?.baseColor, color);
+        internal Vector4 RenderCornerRadii => Resolve(activeLayers?.cornerRadii, cornerRadii);
+        internal ShapeFillMode RenderFillMode => Resolve(activeLayers?.fillMode, fillMode);
+        internal float RenderFillAmount => Mathf.Clamp01(Resolve(activeLayers?.fillAmount, fillAmount));
+        internal float RenderBorderWidth => Mathf.Max(0, Resolve(activeLayers?.borderWidth, borderWidth));
+        internal ShapeBorderSides RenderBorderSides => Resolve(activeLayers?.borderSides, borderSides);
+        internal PanelStroke RenderBorderStroke => Resolve(activeLayers?.borderStroke, borderStroke);
+        internal float RenderOutlineWidth => Mathf.Max(0, Resolve(activeLayers?.outlineWidth, outlineWidth));
+        internal PanelStroke RenderOutlineStroke => Resolve(activeLayers?.outlineStroke, outlineStroke);
+        internal PanelPointer RenderPointer => Resolve(activeLayers?.pointer, pointer);
+        internal PanelBlink RenderBlink => Resolve(activeLayers?.blink, blink);
+        internal PanelPaint RenderFill => Resolve(activeLayers?.fill, fill);
+        internal PanelPaint RenderBorder => Resolve(activeLayers?.border, border);
+        internal PanelPaint RenderOutline => Resolve(activeLayers?.outline, outline);
+        internal Color RenderFillColor => Resolve(activeLayers?.fillColor, RenderFill?.color ?? Color.white);
+        internal Color RenderBorderColor => Resolve(activeLayers?.borderColor, RenderBorder?.color ?? Color.white);
+        internal Color RenderOutlineColor => Resolve(activeLayers?.outlineColor, RenderOutline?.color ?? Color.white);
+
+        private ShapeStyleValue<PanelShadow[]> RenderShadowLayer(bool outer) =>
+            activeLayers == null ? default : outer ? activeLayers.outerShadows : activeLayers.innerShadows;
+
+        internal int RenderShadowCount(bool outer)
+        {
+            var layer = RenderShadowLayer(outer);
+            return layer.enabled ? Mathf.Min(layer.value?.Length ?? 0, MaxShadowsPerType)
+                : outer ? OuterShadowCount : InnerShadowCount;
+        }
+
+        internal PanelShadow RenderShadow(bool outer, int index)
+        {
+            var layer = RenderShadowLayer(outer);
+            return layer.enabled ? layer.value[index] : outer ? GetOuterShadow(index) : GetInnerShadow(index);
+        }
+
 
         internal float BlinkEpoch => blinkEpoch;
         internal bool HasLiveBlink => blinkClockRegistered;
@@ -220,6 +297,7 @@ namespace UShape
             }
             PanelAtlas.StopTransition(this);
             transition?.Cancel();
+            transformMoving = hasLayerTransform = false;
             hasWrittenStyle = false;
             if (observed != null)
             {
@@ -257,9 +335,7 @@ namespace UShape
         /// <summary>Applies the enabled overrides using this Shape's style transition.</summary>
         public void Apply(ShapeStyle style)
         {
-            if (style == null) return;
-            if (StylePressable) StylePressable.ApplyBaseStyle(this, style);
-            else style.ApplyTo(this);
+            style?.ApplyTo(this);
         }
 
         public void Apply(ShapeStyleAsset asset)
@@ -283,19 +359,6 @@ namespace UShape
                 return true;
             }
             return false;
-        }
-
-        internal PanelShadow[] CaptureShadowStack(PanelShadow[] destination, bool outer)
-        {
-            int count = outer ? OuterShadowCount : InnerShadowCount;
-            if (destination == null || destination.Length != count)
-                destination = new PanelShadow[count];
-            for (int i = 0; i < count; i++)
-            {
-                destination[i] ??= new PanelShadow();
-                CopyShadow(destination[i], outer ? GetOuterShadow(i) : GetInnerShadow(i));
-            }
-            return destination;
         }
 
         internal void ApplyShadowStack(PanelShadow[] source, bool outer)
@@ -430,7 +493,7 @@ namespace UShape
 
         internal void AdvanceStyleTransition(double now)
         {
-            if (atlas == null || transition?.IsRunning != true)
+            if (atlas == null || !HasTransition)
             {
                 PanelAtlas.StopTransition(this);
                 return;
@@ -441,12 +504,65 @@ namespace UShape
                 Refresh();
                 return;
             }
-            if (atlas.AdvanceStyle(slot, transition, now)) return;
 
-            PanelAtlas.StopTransition(this);
-            atlas.WriteStyle(slot, this);
-            paddingDirty = true;
-            ApplyPaddingUpdate();
+            if (transition?.IsRunning == true && !atlas.AdvanceStyle(slot, transition, now))
+            {
+                atlas.WriteStyle(slot, this);
+                paddingDirty = true;
+                ApplyPaddingUpdate();
+            }
+
+            if (transformMoving && now > transformLastTick)
+            {
+                if (now >= transformEndsAt)
+                {
+                    renderedTransform = targetTransform;
+                    transformMoving = false;
+                }
+                else
+                {
+                    float weight = 1f - Mathf.Exp(-StyleTransition.SettleRate * (float)(now - transformLastTick) / transformDuration);
+                    renderedTransform = Vector4.LerpUnclamped(renderedTransform, targetTransform, weight);
+                }
+                transformLastTick = now;
+                DirtyStyleGeometry();
+            }
+
+            if (!HasTransition) PanelAtlas.StopTransition(this);
+        }
+
+        private Vector4 BaseTransform => new Vector4(visualScale.x, visualScale.y, visualOffset.x, visualOffset.y);
+
+        private void ResolveTransform(bool canTransition, double now, Vector4 previous)
+        {
+            bool hadLayer = hasLayerTransform;
+            hasLayerTransform = activeLayers != null && (activeLayers.visualScale.enabled || activeLayers.visualOffset.enabled);
+            var scale = Resolve(activeLayers?.visualScale, visualScale);
+            var offset = Resolve(activeLayers?.visualOffset, visualOffset);
+            var desired = new Vector4(scale.x, scale.y, offset.x, offset.y);
+            if (canTransition && (hadLayer || hasLayerTransform || transformMoving) && !previous.Equals(desired))
+            {
+                if (!transformMoving || !targetTransform.Equals(desired) || transformDuration != styleTransitionDuration)
+                {
+                    renderedTransform = previous;
+                    transformLastTick = now;
+                    transformEndsAt = now + styleTransitionDuration;
+                    transformDuration = styleTransitionDuration;
+                }
+                targetTransform = desired;
+                transformMoving = true;
+            }
+            else
+            {
+                transformMoving = false;
+                renderedTransform = targetTransform = desired;
+                if (!previous.Equals(desired)) DirtyStyleGeometry();
+            }
+        }
+
+        private void DirtyStyleGeometry()
+        {
+            if (!CanvasUpdateRegistry.IsRebuildingGraphics()) SetVerticesDirty();
         }
 
         private void ApplyPaddingUpdate()
@@ -458,12 +574,15 @@ namespace UShape
 
         private void WriteStyle(bool allowTransition, double now)
         {
+            var previousTransform = hasLayerTransform || transformMoving ? renderedTransform : BaseTransform;
+            ResolveLayers();
             SyncBlinkClock();
             if (observersNeedSync) SyncObservedStyles();
             var nextEffects = paddingDirty || !hasWrittenStyle ? GetEffectPadding() : effectPadding;
             var nextPointer = paddingDirty || !hasWrittenStyle ? GetPointerPadding() : pointerPadding;
             bool wasRunning = transition?.IsRunning == true;
             bool canTransition = allowTransition && hasWrittenStyle && styleTransitionDuration > 0 && Application.isPlaying;
+            ResolveTransform(canTransition, now, previousTransform);
             if (canTransition)
             {
                 transition ??= new StyleTransition();
@@ -472,11 +591,9 @@ namespace UShape
                     // Reserve both endpoint extents. Shrinking can wait until the tween ends.
                     heldEffects = MaxPadding(wasRunning ? heldEffects : effectPadding, nextEffects);
                     heldPointer = MaxPadding(wasRunning ? heldPointer : pointerPadding, nextPointer);
-                    PanelAtlas.TrackTransition(this);
                 }
                 else
                 {
-                    PanelAtlas.StopTransition(this);
                     paddingDirty |= wasRunning;
                 }
             }
@@ -484,12 +601,14 @@ namespace UShape
             {
                 if (wasRunning)
                 {
-                    PanelAtlas.StopTransition(this);
                     transition.Cancel();
                     paddingDirty = true;
                 }
                 atlas.WriteStyle(slot, this);
             }
+
+            if (HasTransition) PanelAtlas.TrackTransition(this);
+            else PanelAtlas.StopTransition(this);
 
             effectPadding = nextEffects;
             pointerPadding = nextPointer;
@@ -499,6 +618,7 @@ namespace UShape
 
         private void SyncBlinkClock()
         {
+            var blink = RenderBlink;
             if (wasBlinkEnabled != blink.enabled)
             {
                 wasBlinkEnabled = blink.enabled;
@@ -532,32 +652,23 @@ namespace UShape
                 observed.RemoveAt(i);
             }
 
-            Observe(fill);
-            Observe(border);
-            Observe(outline);
-            Observe(outerShadow);
-            Observe(innerShadow);
-            ObserveExtras(extraOuterShadows);
-            ObserveExtras(extraInnerShadows);
+            Observe(RenderFill);
+            Observe(RenderBorder);
+            Observe(RenderOutline);
+            for (int i = 0; i < RenderShadowCount(true); i++) Observe(RenderShadow(true, i));
+            for (int i = 0; i < RenderShadowCount(false); i++) Observe(RenderShadow(false, i));
         }
 
         private bool UsesStyle(IPanelStyle style) =>
-            ReferenceEquals(style, fill) || ReferenceEquals(style, border) || ReferenceEquals(style, outline)
-            || ReferenceEquals(style, outerShadow) || ReferenceEquals(style, innerShadow)
-            || ExtraContains(extraOuterShadows, style) || ExtraContains(extraInnerShadows, style);
+            ReferenceEquals(style, RenderFill) || ReferenceEquals(style, RenderBorder) ||
+            ReferenceEquals(style, RenderOutline) || UsesShadow(style, true) || UsesShadow(style, false);
 
-        private static bool ExtraContains(List<PanelShadow> extra, IPanelStyle style)
+        private bool UsesShadow(IPanelStyle style, bool outer)
         {
-            int count = ShadowCount(extra) - 1;
+            int count = RenderShadowCount(outer);
             for (int i = 0; i < count; i++)
-                if (ReferenceEquals(extra[i], style)) return true;
+                if (ReferenceEquals(style, RenderShadow(outer, i))) return true;
             return false;
-        }
-
-        private void ObserveExtras(List<PanelShadow> extra)
-        {
-            int count = ShadowCount(extra) - 1;
-            for (int i = 0; i < count; i++) Observe(extra[i]);
         }
 
         private void Observe(IPanelStyle style)
@@ -576,6 +687,7 @@ namespace UShape
         private Vector4 GetPointerPadding()
         {
             var shape = Vector4.zero;
+            var pointer = RenderPointer;
             if (this is SpriteShape || !pointer.IsVisible) return shape;
 
             switch (pointer.side)
@@ -590,14 +702,10 @@ namespace UShape
 
         private Vector4 GetEffectPadding()
         {
-            float outline = Mathf.Max(0, outlineWidth) + 2;
+            float outline = RenderOutlineWidth + 2;
             var padding = Vector4.one * outline;
-            ExpandForShadow(ref padding, outerShadow);
-            if (extraOuterShadows != null)
-            {
-                int limit = Mathf.Min(extraOuterShadows.Count, MaxShadowsPerType - 1);
-                for (int i = 0; i < limit; i++) ExpandForShadow(ref padding, extraOuterShadows[i]);
-            }
+            int count = RenderShadowCount(true);
+            for (int i = 0; i < count; i++) ExpandForShadow(ref padding, RenderShadow(true, i));
             return padding;
         }
 
@@ -638,12 +746,14 @@ namespace UShape
             float right = instance.y + meshPadding.y;
             float bottom = -instance.z - meshPadding.z;
             float top = instance.z + meshPadding.w;
-            Vector2 origin = r.center + visualOffset + pressOffset;
-            Vector2 scale = visualScale + pressScaleOffset;
-            AddVertex(vh, new Vector2(left, bottom), origin, scale, instance);
-            AddVertex(vh, new Vector2(left, top), origin, scale, instance);
-            AddVertex(vh, new Vector2(right, top), origin, scale, instance);
-            AddVertex(vh, new Vector2(right, bottom), origin, scale, instance);
+            var transform = hasLayerTransform || transformMoving ? renderedTransform : BaseTransform;
+            Vector2 origin = r.center + new Vector2(transform.z, transform.w);
+            Vector2 scale = new Vector2(transform.x, transform.y);
+            var tint = RenderTint;
+            AddVertex(vh, new Vector2(left, bottom), origin, scale, instance, tint);
+            AddVertex(vh, new Vector2(left, top), origin, scale, instance, tint);
+            AddVertex(vh, new Vector2(right, top), origin, scale, instance, tint);
+            AddVertex(vh, new Vector2(right, bottom), origin, scale, instance, tint);
             vh.AddTriangle(0, 1, 2);
             vh.AddTriangle(2, 3, 0);
             if (meshWritesStencil)
@@ -654,11 +764,11 @@ namespace UShape
             }
         }
 
-        private void AddVertex(VertexHelper vh, Vector2 local, Vector2 origin, Vector2 scale, Vector4 instance)
+        private static void AddVertex(VertexHelper vh, Vector2 local, Vector2 origin, Vector2 scale, Vector4 instance, Color tint)
         {
             UIVertex vertex = UIVertex.simpleVert;
             vertex.position = origin + Vector2.Scale(local, scale);
-            vertex.color = color;
+            vertex.color = tint;
             vertex.uv0 = local;
             vertex.uv1 = instance;
             vh.AddVert(vertex);

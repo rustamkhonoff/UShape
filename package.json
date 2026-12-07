@@ -1,6 +1,6 @@
 {
   "name": "com.rustamkhonoff.ushape",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "displayName": "UShape",
   "description": "uGUI panels and sprite shapes with gradients, borders, outlines and shadows.",
   "unity": "2022.3",
