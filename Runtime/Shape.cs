@@ -26,7 +26,7 @@ namespace UShape
     [AddComponentMenu("UI/Shape", 10)]
     [MovedFrom(true, "RustamKhonoff.UIElement", "RustamKhonoff.UIElement", "Element")]
     [RequireComponent(typeof(RectTransform), typeof(CanvasRenderer))]
-    public class Shape : MaskableGraphic
+    public class Shape : MaskableGraphic, IShapeStyleTarget
     {
         [Tooltip("Top-left, top-right, bottom-right, bottom-left, in local UI units.")]
         public Vector4 cornerRadii = new Vector4(16, 16, 16, 16);
@@ -74,7 +74,7 @@ namespace UShape
         private Vector2 visualScale = Vector2.one;
         [SerializeField, Tooltip("Offset of the drawn shape, in local UI units.")]
         private Vector2 visualOffset;
-        private float pressScale = 1f;
+        private Vector2 pressScaleOffset;
         private Vector2 pressOffset;
 
         /// <summary>Scale of the drawn shape around its center.</summary>
@@ -98,9 +98,9 @@ namespace UShape
             set { if (StyleValue.Set(ref visualOffset, value)) SetVerticesDirty(); }
         }
 
-        internal void SetPressTransform(float scale, Vector2 offset)
+        internal void SetPressTransform(Vector2 scaleOffset, Vector2 offset)
         {
-            bool scaleChanged = StyleValue.Set(ref pressScale, scale);
+            bool scaleChanged = StyleValue.Set(ref pressScaleOffset, scaleOffset);
             bool offsetChanged = StyleValue.Set(ref pressOffset, offset);
             if (scaleChanged || offsetChanged) SetVerticesDirty();
         }
@@ -283,6 +283,19 @@ namespace UShape
                 return true;
             }
             return false;
+        }
+
+        internal PanelShadow[] CaptureShadowStack(PanelShadow[] destination, bool outer)
+        {
+            int count = outer ? OuterShadowCount : InnerShadowCount;
+            if (destination == null || destination.Length != count)
+                destination = new PanelShadow[count];
+            for (int i = 0; i < count; i++)
+            {
+                destination[i] ??= new PanelShadow();
+                CopyShadow(destination[i], outer ? GetOuterShadow(i) : GetInnerShadow(i));
+            }
+            return destination;
         }
 
         internal void ApplyShadowStack(PanelShadow[] source, bool outer)
@@ -626,7 +639,7 @@ namespace UShape
             float bottom = -instance.z - meshPadding.z;
             float top = instance.z + meshPadding.w;
             Vector2 origin = r.center + visualOffset + pressOffset;
-            Vector2 scale = visualScale * pressScale;
+            Vector2 scale = visualScale + pressScaleOffset;
             AddVertex(vh, new Vector2(left, bottom), origin, scale, instance);
             AddVertex(vh, new Vector2(left, top), origin, scale, instance);
             AddVertex(vh, new Vector2(right, top), origin, scale, instance);

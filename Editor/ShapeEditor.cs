@@ -16,7 +16,9 @@ namespace UShape
         private const string Leaving = "ushape-pane--leaving";
         private const int PaneFadeOutMs = 85;
 
-        private static readonly string[] Groups = { "Appearance", "Edges", "Shadows", "Transform", "Effects", "Styles" };
+        private static readonly string[] Groups = System.Linq.Enumerable.ToArray(
+            System.Linq.Enumerable.Append(ShapeStyleGUI.Tabs, "Styles"));
+        private readonly System.Collections.Generic.Dictionary<int, int> presetTabs = new();
         private static readonly GUIContent StyleTransition = new GUIContent("Style Transition (s)",
             "Smooths runtime property changes. New targets continue from the visible value.");
         private static readonly GUIContent RaycastPadding = new GUIContent("Raycast Padding",
@@ -26,19 +28,11 @@ namespace UShape
             new GUIContent("Left"), new GUIContent("Bottom"), new GUIContent("Right"), new GUIContent("Top")
         };
         private static readonly string[] VectorAxes = { "x", "y", "z", "w" };
-        private static readonly GUIContent BaseColor = new GUIContent("Base Color", "Multiplies all layers and effects.");
-        private static readonly GUIContent AllCorners = new GUIContent("All Corners", "Set the same radius on all four corners.");
-        private static readonly GUIContent TopLeft = new GUIContent("Top Left");
-        private static readonly GUIContent TopRight = new GUIContent("Top Right");
-        private static readonly GUIContent BottomRight = new GUIContent("Bottom Right");
-        private static readonly GUIContent BottomLeft = new GUIContent("Bottom Left");
         private int group;
         private bool showInteraction;
         private SerializedObject rects;
         private Sprite sourceSprite;
         private static readonly GUIContent RectPositionLabel = new GUIContent("Rect Position", "Anchored position of the RectTransform.");
-        private static readonly GUIContent ScaleLabel = new GUIContent("Visual Scale", "Scale of the drawn shape around its center.");
-        private static readonly GUIContent OffsetLabel = new GUIContent("Visual Offset", "Offset of the drawn shape, in local UI units.");
 
         private void OnEnable()
         {
@@ -154,42 +148,27 @@ namespace UShape
         private void DrawGroup(int index)
         {
             serializedObject.Update();
-            switch (index)
+            if (index == 0)
             {
-                case 0:
-                    DrawAppearance();
-                    break;
-                case 1:
-                    if (!(target is SpriteShape)) DrawCornerRadius();
-                    DrawStroke("Border", "borderWidth", "border", "borderStroke");
-                    DrawStroke("Outline", "outlineWidth", "outline", "outlineStroke");
-                    break;
-                case 2:
-                    DrawShadowStack("Outer Shadows", "outerShadow", "extraOuterShadows");
-                    DrawShadowStack("Inner Shadows", "innerShadow", "extraInnerShadows");
-                    break;
-                case 3:
-                    DrawTransform();
-                    break;
-                case 4:
-                    DrawEffects();
-                    break;
-                case 5:
-                    EditorGUILayout.PropertyField(serializedObject.FindProperty("styles"), true);
-                    break;
+                if (target is SpriteShape) DrawSpriteSource();
+                EditorGUILayout.PropertyField(serializedObject.FindProperty("styleTransitionDuration"), StyleTransition);
             }
+            else if (index == 3)
+            {
+                DrawRectPosition();
+            }
+
+            if (index == ShapeStyleGUI.Tabs.Length) DrawPresets();
+            else new ShapeStyleGUI(serializedObject, target is SpriteShape).Draw(index);
             serializedObject.ApplyModifiedProperties();
         }
 
-        private void DrawTransform()
+        private void DrawRectPosition()
         {
             rects ??= new SerializedObject(System.Array.ConvertAll(targets, item => ((Shape)item).rectTransform));
             rects.Update();
             EditorGUILayout.PropertyField(rects.FindProperty("m_AnchoredPosition"), RectPositionLabel);
             rects.ApplyModifiedProperties();
-
-            EditorGUILayout.PropertyField(serializedObject.FindProperty("visualScale"), ScaleLabel);
-            EditorGUILayout.PropertyField(serializedObject.FindProperty("visualOffset"), OffsetLabel);
         }
 
         private void DrawInteraction()
@@ -216,61 +195,9 @@ namespace UShape
             }
         }
 
-        private static void DrawSection(string label)
-        {
-            EditorGUILayout.Space(4);
-            var heading = EditorGUILayout.GetControlRect(false, 22);
-            var line = new Rect(heading.x, heading.yMax - 1, heading.width, 1);
-            Color divider = EditorGUIUtility.isProSkin ? new Color(1, 1, 1, .10f) : new Color(0, 0, 0, .13f);
-            EditorGUI.DrawRect(line, divider);
-            EditorGUI.LabelField(heading, label, EditorStyles.boldLabel);
-            EditorGUILayout.Space(4);
-        }
-
-        private void DrawAppearance()
-        {
-            bool sprite = target is SpriteShape;
-            if (sprite) DrawSpriteSource();
-            EditorGUILayout.PropertyField(serializedObject.FindProperty("m_Color"), BaseColor);
-            EditorGUILayout.PropertyField(serializedObject.FindProperty("styleTransitionDuration"), StyleTransition);
-
-            DrawSection("Fill");
-            DrawPaint(serializedObject.FindProperty("fill"));
-            var fillMode = serializedObject.FindProperty("fillMode");
-            EditorGUILayout.PropertyField(fillMode, new GUIContent("Fill Mode",
-                "Horizontal: left to right. Vertical: bottom to top. Radial: clockwise from the top."));
-            if (fillMode.hasMultipleDifferentValues || fillMode.intValue != (int)ShapeFillMode.None)
-                EditorGUILayout.PropertyField(serializedObject.FindProperty("fillAmount"));
-        }
-
-        private void DrawCornerRadius()
-        {
-            DrawSection("Corner Radius");
-            var radii = serializedObject.FindProperty("cornerRadii");
-            var value = radii.vector4Value;
-            bool mixed = radii.hasMultipleDifferentValues || value.x != value.y || value.x != value.z || value.x != value.w;
-            var field = EditorGUILayout.GetControlRect();
-            EditorGUI.BeginProperty(field, AllCorners, radii);
-            bool previousMixed = EditorGUI.showMixedValue;
-            EditorGUI.showMixedValue = mixed;
-            EditorGUI.BeginChangeCheck();
-            float common = EditorGUI.FloatField(field, AllCorners, value.x);
-            if (EditorGUI.EndChangeCheck()) radii.vector4Value = Vector4.one * Mathf.Max(0, common);
-            EditorGUI.showMixedValue = previousMixed;
-            EditorGUI.EndProperty();
-
-            using (new EditorGUI.IndentLevelScope())
-            {
-                DrawRadius(radii.FindPropertyRelative("x"), TopLeft);
-                DrawRadius(radii.FindPropertyRelative("y"), TopRight);
-                DrawRadius(radii.FindPropertyRelative("z"), BottomRight);
-                DrawRadius(radii.FindPropertyRelative("w"), BottomLeft);
-            }
-        }
-
         private void DrawSpriteSource()
         {
-            DrawSection("Sprite");
+            ShapeStyleGUI.DrawSection("Sprite");
             var asset = serializedObject.FindProperty("asset");
             EditorGUILayout.PropertyField(asset, new GUIContent("Baked Sprite"));
             EditorGUILayout.PropertyField(serializedObject.FindProperty("useSpriteColors"));
@@ -294,223 +221,54 @@ namespace UShape
             }
         }
 
-        private void DrawEffects()
+        private void DrawPresets()
         {
-            DrawSection("Blink");
-            var blink = serializedObject.FindProperty("blink");
-            var enabled = blink.FindPropertyRelative("enabled");
-            EditorGUILayout.PropertyField(enabled);
-            if (enabled.boolValue || enabled.hasMultipleDifferentValues)
+            var presets = serializedObject.FindProperty("styles");
+            if (serializedObject.isEditingMultipleObjects)
             {
-                EditorGUILayout.PropertyField(blink.FindPropertyRelative("width"));
-                EditorGUILayout.PropertyField(blink.FindPropertyRelative("blur"));
-                EditorGUILayout.PropertyField(blink.FindPropertyRelative("color"));
-                EditorGUILayout.PropertyField(blink.FindPropertyRelative("angle"));
-                EditorGUILayout.PropertyField(blink.FindPropertyRelative("duration"), new GUIContent("Duration (s)"));
-                EditorGUILayout.PropertyField(blink.FindPropertyRelative("interval"), new GUIContent("Pause (s)"));
-                EditorGUILayout.PropertyField(blink.FindPropertyRelative("initialDelay"), new GUIContent("Initial Delay (s)"));
+                EditorGUILayout.PropertyField(presets, true);
+                return;
             }
 
-            if (target is SpriteShape) return;
-            DrawSection("Pointer");
-            var pointer = serializedObject.FindProperty("pointer");
-            var side = pointer.FindPropertyRelative("side");
-            EditorGUILayout.PropertyField(side);
-            if (!side.hasMultipleDifferentValues && side.enumValueIndex == (int)PointerSide.None) return;
-
-            EditorGUILayout.PropertyField(pointer.FindPropertyRelative("position"));
-            EditorGUILayout.PropertyField(pointer.FindPropertyRelative("width"));
-            EditorGUILayout.PropertyField(pointer.FindPropertyRelative("height"));
-        }
-
-        private static void DrawRadius(SerializedProperty radius, GUIContent label)
-        {
-            EditorGUI.BeginChangeCheck();
-            EditorGUILayout.PropertyField(radius, label);
-            if (EditorGUI.EndChangeCheck() && radius.floatValue < 0) radius.floatValue = 0;
-        }
-
-        private void DrawStroke(string label, string widthProperty, string paintProperty, string strokeProperty)
-        {
-            DrawSection(label);
-            EditorGUILayout.PropertyField(serializedObject.FindProperty(widthProperty));
-            if (widthProperty == "borderWidth" && !(target is SpriteShape))
-                EditorGUILayout.PropertyField(serializedObject.FindProperty("borderSides"), new GUIContent("Sides"));
-            DrawPaint(serializedObject.FindProperty(paintProperty));
-            if (target is SpriteShape) return;
-
-            var stroke = serializedObject.FindProperty(strokeProperty);
-            var pattern = stroke.FindPropertyRelative("pattern");
-            var motion = stroke.FindPropertyRelative("motion");
-            EditorGUILayout.Space(3);
-            EditorGUILayout.PropertyField(pattern);
-            EditorGUILayout.PropertyField(motion, new GUIContent("Animation", "March advances the pattern. Pulse fades the stroke in and out."));
-            bool mixedPattern = pattern.hasMultipleDifferentValues;
-            bool patterned = mixedPattern || pattern.enumValueIndex != (int)StrokePattern.Solid;
-            bool animated = motion.hasMultipleDifferentValues || motion.enumValueIndex != (int)StrokeMotion.None;
-            if (mixedPattern || pattern.enumValueIndex == (int)StrokePattern.Dashed)
-                EditorGUILayout.PropertyField(stroke.FindPropertyRelative("dashLength"));
-            if (patterned) EditorGUILayout.PropertyField(stroke.FindPropertyRelative("gap"));
-            if (patterned || animated) EditorGUILayout.PropertyField(stroke.FindPropertyRelative("phase"));
-            if (animated) EditorGUILayout.PropertyField(stroke.FindPropertyRelative("speed"));
-            if (!patterned && !motion.hasMultipleDifferentValues && motion.enumValueIndex == (int)StrokeMotion.March)
-                EditorGUILayout.HelpBox("March needs a dashed or dotted pattern.", MessageType.None);
-        }
-
-        private void DrawShadowStack(string label, string firstProperty, string extraProperty)
-        {
-            DrawSection(label);
-            var first = serializedObject.FindProperty(firstProperty);
-            var extra = serializedObject.FindProperty(extraProperty);
-            int count = Mathf.Min(1 + extra.arraySize, Shape.MaxShadowsPerType);
-
-            for (int i = 0; i < count; i++)
+            for (int i = 0; i < presets.arraySize; i++)
             {
-                var layer = GetLayer(first, extra, i);
-                ShadowAction action = DrawShadowLayer(layer, i, count);
-                if (action == ShadowAction.Remove)
-                {
-                    RemoveShadow(first, extra, i);
-                    break;
-                }
-                if (action == ShadowAction.Up || action == ShadowAction.Down)
-                {
-                    MoveShadow(first, extra, i, i + (action == ShadowAction.Up ? -1 : 1));
-                    break;
-                }
-            }
-
-            using (new EditorGUI.DisabledScope(serializedObject.isEditingMultipleObjects || count >= Shape.MaxShadowsPerType))
-            {
-                if (GUILayout.Button("+ Add Shadow", EditorStyles.miniButton))
-                    AddShadow(first, extra);
-            }
-        }
-
-        private enum ShadowAction { None, Up, Down, Remove }
-
-        private ShadowAction DrawShadowLayer(SerializedProperty layer, int index, int count)
-        {
-            var enabled = layer.FindPropertyRelative("enabled");
-            ShadowAction action = ShadowAction.None;
-            using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
-            {
+                var preset = presets.GetArrayElementAtIndex(i);
+                var name = preset.FindPropertyRelative("name");
+                using var card = new EditorGUILayout.VerticalScope(EditorStyles.helpBox);
                 using (new EditorGUILayout.HorizontalScope())
                 {
-                    EditorGUILayout.PropertyField(enabled, GUIContent.none, GUILayout.Width(16));
-                    layer.isExpanded = GUILayout.Toggle(layer.isExpanded, "Shadow " + (index + 1),
-                        EditorStyles.foldout, GUILayout.ExpandWidth(true));
-
-                    using (new EditorGUI.DisabledScope(serializedObject.isEditingMultipleObjects))
+                    preset.isExpanded = EditorGUILayout.Foldout(preset.isExpanded,
+                        string.IsNullOrEmpty(name.stringValue) ? "Style " + (i + 1) : name.stringValue, true);
+                    if (GUILayout.Button("Remove", EditorStyles.miniButton, GUILayout.Width(65)))
                     {
-                        if (ShadowButton("↑", "Move toward the front", index > 0)) action = ShadowAction.Up;
-                        if (ShadowButton("↓", "Move toward the back", index < count - 1)) action = ShadowAction.Down;
-                        if (ShadowButton("−", "Remove shadow", index > 0 || count > 1 || enabled.boolValue))
-                            action = ShadowAction.Remove;
+                        presets.DeleteArrayElementAtIndex(i);
+                        break;
                     }
                 }
-
-                if (layer.isExpanded)
+                if (!preset.isExpanded) continue;
+                EditorGUILayout.PropertyField(name);
+                var asset = preset.FindPropertyRelative("asset");
+                EditorGUILayout.PropertyField(asset);
+                if (!asset.objectReferenceValue)
                 {
-                    EditorGUILayout.PropertyField(layer.FindPropertyRelative("color"));
-                    EditorGUILayout.PropertyField(layer.FindPropertyRelative("offset"));
-                    EditorGUILayout.PropertyField(layer.FindPropertyRelative("blur"));
-                    EditorGUILayout.PropertyField(layer.FindPropertyRelative("spread"));
+                    if (!presetTabs.TryGetValue(i, out int tab)) tab = 0;
+                    tab = GUILayout.Toolbar(tab, ShapeStyleGUI.Tabs);
+                    presetTabs[i] = tab;
+                    new ShapeStyleGUI(preset.FindPropertyRelative("style"), target is SpriteShape).Draw(tab);
                 }
             }
-            return action;
-        }
 
-        private static bool ShadowButton(string label, string tooltip, bool available)
-        {
-            using (new EditorGUI.DisabledScope(!available))
-                return GUILayout.Button(new GUIContent(label, tooltip), EditorStyles.miniButton, GUILayout.Width(22));
-        }
-
-        private static SerializedProperty GetLayer(SerializedProperty first, SerializedProperty extra, int index) =>
-            index == 0 ? first : extra.GetArrayElementAtIndex(index - 1);
-
-        private static void AddShadow(SerializedProperty first, SerializedProperty extra)
-        {
-            var enabled = first.FindPropertyRelative("enabled");
-            if (!enabled.boolValue && extra.arraySize == 0)
+            if (GUILayout.Button("Add Style", EditorStyles.miniButton))
             {
-                enabled.boolValue = true;
-                first.isExpanded = true;
-                return;
+                int index = presets.arraySize;
+                serializedObject.ApplyModifiedProperties();
+                var shape = (Shape)target;
+                Undo.RecordObject(shape, "Add Shape Style");
+                shape.Styles.Add(new ShapeStylePreset { name = "Style " + (index + 1) });
+                PrefabUtility.RecordPrefabInstancePropertyModifications(shape);
+                serializedObject.Update();
+                serializedObject.FindProperty("styles").GetArrayElementAtIndex(index).isExpanded = true;
             }
-
-            int index = extra.arraySize;
-            extra.InsertArrayElementAtIndex(index);
-            var layer = extra.GetArrayElementAtIndex(index);
-            SetShadow(layer, new PanelShadow { enabled = true });
-            layer.isExpanded = true;
-        }
-
-        private static void RemoveShadow(SerializedProperty first, SerializedProperty extra, int index)
-        {
-            if (index > 0)
-            {
-                extra.DeleteArrayElementAtIndex(index - 1);
-                return;
-            }
-
-            if (extra.arraySize == 0)
-            {
-                first.FindPropertyRelative("enabled").boolValue = false;
-                first.isExpanded = false;
-                return;
-            }
-
-            SetShadow(first, ReadShadow(extra.GetArrayElementAtIndex(0)));
-            extra.DeleteArrayElementAtIndex(0);
-        }
-
-        private static void MoveShadow(SerializedProperty first, SerializedProperty extra, int from, int to)
-        {
-            if (from > 0 && to > 0)
-            {
-                extra.MoveArrayElement(from - 1, to - 1);
-                return;
-            }
-
-            // The first layer keeps its original serialized property path.
-            var second = extra.GetArrayElementAtIndex(0);
-            var firstValue = ReadShadow(first);
-            SetShadow(first, ReadShadow(second));
-            SetShadow(second, firstValue);
-        }
-
-        private static PanelShadow ReadShadow(SerializedProperty layer) => new PanelShadow
-        {
-            enabled = layer.FindPropertyRelative("enabled").boolValue,
-            color = layer.FindPropertyRelative("color").colorValue,
-            offset = layer.FindPropertyRelative("offset").vector2Value,
-            blur = layer.FindPropertyRelative("blur").floatValue,
-            spread = layer.FindPropertyRelative("spread").floatValue
-        };
-
-        private static void SetShadow(SerializedProperty layer, PanelShadow value)
-        {
-            layer.FindPropertyRelative("enabled").boolValue = value.enabled;
-            layer.FindPropertyRelative("color").colorValue = value.color;
-            layer.FindPropertyRelative("offset").vector2Value = value.offset;
-            layer.FindPropertyRelative("blur").floatValue = value.blur;
-            layer.FindPropertyRelative("spread").floatValue = value.spread;
-        }
-
-        private static void DrawPaint(SerializedProperty paint)
-        {
-            var type = paint.FindPropertyRelative("type");
-            EditorGUILayout.PropertyField(type);
-            EditorGUILayout.PropertyField(paint.FindPropertyRelative("color"));
-            if (!type.hasMultipleDifferentValues && type.enumValueIndex == (int)GradientType.Solid) return;
-
-            EditorGUILayout.PropertyField(paint.FindPropertyRelative("gradient"));
-            EditorGUILayout.PropertyField(paint.FindPropertyRelative("angle"));
-            EditorGUILayout.PropertyField(paint.FindPropertyRelative("center"));
-            EditorGUILayout.PropertyField(paint.FindPropertyRelative("scale"));
-            EditorGUILayout.PropertyField(paint.FindPropertyRelative("offset"));
         }
 
         [MenuItem("GameObject/UI/Shape Example", false, 2031)]
