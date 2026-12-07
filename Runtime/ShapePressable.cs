@@ -193,9 +193,27 @@ namespace UShape
             if (!activeTarget)
             {
                 activeTarget = target;
+                if (activeTarget.StylePressable && activeTarget.StylePressable != this)
+                    activeTarget.StylePressable.Restore();
+                activeTarget.StylePressable = this;
                 normal.Capture(activeTarget);
             }
             normal.Apply(activeTarget, hovered, pressed, true, pressedPointer.HasValue);
+        }
+
+        internal void ApplyBaseStyle(Shape shape, ShapeStyle style)
+        {
+            if (activeTarget != shape)
+            {
+                style.ApplyTo(shape);
+                return;
+            }
+
+            normal.Apply(shape, hovered, pressed, false, false);
+            style.ApplyTo(shape);
+            normal.Capture(shape);
+            if (inside && CanInteract())
+                normal.Apply(shape, hovered, pressed, true, pressedPointer.HasValue);
         }
 
         private void ResetInteraction()
@@ -304,7 +322,11 @@ namespace UShape
 
         private void Restore()
         {
-            if (activeTarget) normal.Apply(activeTarget, hovered, pressed, false, false);
+            if (activeTarget)
+            {
+                normal.Apply(activeTarget, hovered, pressed, false, false);
+                if (activeTarget.StylePressable == this) activeTarget.StylePressable = null;
+            }
             activeTarget = null;
         }
     }

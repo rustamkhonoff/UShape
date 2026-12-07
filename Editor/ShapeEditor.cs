@@ -16,7 +16,7 @@ namespace UShape
         private const string Leaving = "ushape-pane--leaving";
         private const int PaneFadeOutMs = 85;
 
-        private static readonly string[] Groups = { "Appearance", "Edges", "Shadows", "Transform", "Effects" };
+        private static readonly string[] Groups = { "Appearance", "Edges", "Shadows", "Transform", "Effects", "Styles" };
         private static readonly GUIContent StyleTransition = new GUIContent("Style Transition (s)",
             "Smooths runtime property changes. New targets continue from the visible value.");
         private static readonly GUIContent RaycastPadding = new GUIContent("Raycast Padding",
@@ -173,6 +173,9 @@ namespace UShape
                     break;
                 case 4:
                     DrawEffects();
+                    break;
+                case 5:
+                    EditorGUILayout.PropertyField(serializedObject.FindProperty("styles"), true);
                     break;
             }
             serializedObject.ApplyModifiedProperties();

@@ -184,6 +184,8 @@ namespace UShape
         private float blinkEpoch;
         private bool blinkClockRegistered;
         private bool wasBlinkEnabled;
+        [SerializeField] private List<ShapeStylePreset> styles;
+        internal ShapePressable StylePressable { get; set; }
 
         internal float BlinkEpoch => blinkEpoch;
         internal bool HasLiveBlink => blinkClockRegistered;
@@ -251,6 +253,82 @@ namespace UShape
 
         /// <summary>Sets the same radius on all four corners.</summary>
         public void SetCornerRadius(float radius) => CornerRadii = Vector4.one * Mathf.Max(0, radius);
+
+        /// <summary>Applies the enabled overrides using this Shape's style transition.</summary>
+        public void Apply(ShapeStyle style)
+        {
+            if (style == null) return;
+            if (StylePressable) StylePressable.ApplyBaseStyle(this, style);
+            else style.ApplyTo(this);
+        }
+
+        public void Apply(ShapeStyleAsset asset)
+        {
+            if (asset) Apply(asset.Style);
+        }
+
+        /// <summary>Presets available by name on this Shape.</summary>
+        public List<ShapeStylePreset> Styles => styles ??= new List<ShapeStylePreset>();
+
+        /// <summary>Applies the first preset matching the name. Returns false if absent.</summary>
+        public bool Apply(string name)
+        {
+            if (string.IsNullOrEmpty(name) || styles == null) return false;
+            foreach (var preset in styles)
+            {
+                if (preset == null || !string.Equals(preset.name, name, StringComparison.Ordinal)) continue;
+                var style = preset.Value;
+                if (style == null) return false;
+                Apply(style);
+                return true;
+            }
+            return false;
+        }
+
+        internal void ApplyShadowStack(PanelShadow[] source, bool outer)
+        {
+            ref PanelShadow first = ref (outer ? ref outerShadow : ref innerShadow);
+            ref List<PanelShadow> extra = ref (outer ? ref extraOuterShadows : ref extraInnerShadows);
+            int count = Mathf.Min(source?.Length ?? 0, MaxShadowsPerType);
+            if (first == null)
+            {
+                first = new PanelShadow();
+                observersNeedSync = true;
+                QueueStyleUpdate(outer);
+            }
+            CopyShadow(first, count > 0 ? source[0] : null);
+
+            int extraCount = Mathf.Max(0, count - 1);
+            if ((extra?.Count ?? 0) > extraCount)
+            {
+                extra.RemoveRange(extraCount, extra.Count - extraCount);
+                observersNeedSync = true;
+                QueueStyleUpdate(outer);
+            }
+            for (int i = 0; i < extraCount; i++)
+            {
+                extra ??= new List<PanelShadow>(extraCount);
+                if (i == extra.Count || extra[i] == null)
+                {
+                    var layer = new PanelShadow();
+                    if (i == extra.Count) extra.Add(layer);
+                    else extra[i] = layer;
+                    observersNeedSync = true;
+                    QueueStyleUpdate(outer);
+                }
+                CopyShadow(extra[i], source[i + 1]);
+            }
+        }
+
+        private static void CopyShadow(PanelShadow destination, PanelShadow source)
+        {
+            destination.Enabled = source?.Enabled ?? false;
+            if (source == null) return;
+            destination.Color = source.Color;
+            destination.Offset = source.Offset;
+            destination.Blur = source.Blur;
+            destination.Spread = source.Spread;
+        }
 
         internal static bool HasShadow(PanelShadow shadow) =>
             shadow != null && shadow.enabled && shadow.color.a > 0;
