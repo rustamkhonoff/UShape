@@ -16,7 +16,10 @@ namespace UShape
 
         public override void OnGUI(Rect position, SerializedProperty property, GUIContent label)
         {
-            using var scope = new EditorGUI.PropertyScope(position, label, property);
+            // PropertyField uses shared temporary GUIContent for nested controls.
+            // Keep the row label independent of the unlabeled checkbox.
+            var fieldLabel = GetFieldLabel(property, label);
+            using var scope = new EditorGUI.PropertyScope(position, fieldLabel, property);
             var enabled = property.FindPropertyRelative("enabled");
             position = EditorGUI.IndentedRect(position);
             var toggle = new Rect(position.x, position.y, 18, EditorGUIUtility.singleLineHeight);
@@ -27,14 +30,22 @@ namespace UShape
             {
                 EditorGUI.PropertyField(toggle, enabled, GUIContent.none);
                 if (enabled.boolValue || enabled.hasMultipleDifferentValues)
-                    EditorGUI.PropertyField(position, property.FindPropertyRelative("value"), scope.content, true);
+                    EditorGUI.PropertyField(position, property.FindPropertyRelative("value"), fieldLabel, true);
                 else
-                    EditorGUI.LabelField(new Rect(position.x, position.y, position.width, toggle.height), scope.content);
+                    EditorGUI.LabelField(new Rect(position.x, position.y, position.width, toggle.height), fieldLabel);
             }
             finally
             {
                 EditorGUI.indentLevel = indent;
             }
+        }
+
+        private static GUIContent GetFieldLabel(SerializedProperty property, GUIContent label)
+        {
+            var content = label == null ? new GUIContent() : new GUIContent(label);
+            if (string.IsNullOrEmpty(content.text)) content.text = property.displayName;
+            if (string.IsNullOrEmpty(content.tooltip)) content.tooltip = property.tooltip;
+            return content;
         }
     }
 
