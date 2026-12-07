@@ -1,8 +1,12 @@
 {
   "name": "com.rustamkhonoff.ushape",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "displayName": "UShape",
-  "description": "Rounded uGUI panels with gradients, borders, outlines and shadows.",
+  "description": "uGUI panels and sprite shapes with gradients, borders, outlines and shadows.",
   "unity": "2022.3",
-  "dependencies": { "com.unity.ugui": "1.0.0" }
+  "dependencies": { "com.unity.ugui": "1.0.0" },
+  "author": {
+    "name": "rustamkhonoff",
+    "email": "rustamkhonoff@gmail.com"
+  }
 }

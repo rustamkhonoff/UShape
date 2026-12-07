@@ -4,6 +4,9 @@ Shader "RustamKhonoff/UShape"
     {
         [PerRendererData] _MainTex ("Gradients", 2D) = "white" {}
         _StyleTex ("Styles", 2D) = "white" {}
+        [HideInInspector] _SpriteField ("Sprite Distance Field", 2D) = "white" {}
+        [HideInInspector] _SpriteArt ("Sprite Artwork", 2D) = "white" {}
+        [HideInInspector] _SpriteMetrics ("Sprite Metrics", Vector) = (1,1,1,1)
         _Color ("Tint", Color) = (1,1,1,1)
         _StencilComp ("Stencil Comparison", Float) = 8
         _Stencil ("Stencil ID", Float) = 0
@@ -38,6 +41,7 @@ Shader "RustamKhonoff/UShape"
             #pragma target 3.5
             #pragma multi_compile_local _ UNITY_UI_CLIP_RECT
             #pragma multi_compile_local _ UNITY_UI_ALPHACLIP
+            #pragma multi_compile_local _ USHAPE_SPRITE
             #include "UnityCG.cginc"
 
             struct Attributes
@@ -55,7 +59,12 @@ Shader "RustamKhonoff/UShape"
                 half4 color : COLOR;
                 float4 panelAndFillPoint : TEXCOORD0;
                 nointerpolation float4 instance : TEXCOORD1;
+                #ifdef USHAPE_SPRITE
+                nointerpolation float3 spriteMapping : TEXCOORD2; // Inverse size and local distance range.
+                #else
                 nointerpolation float4 radii : TEXCOORD2;
+                nointerpolation float4 borderInsets : TEXCOORD13; // Left, bottom, right, top.
+                #endif
                 nointerpolation float4 effects : TEXCOORD3;
                 nointerpolation float4 fill : TEXCOORD4;
                 nointerpolation float4 fillSpec : TEXCOORD5; // Gradient type, fill cutoff (yz), gradient offset.
@@ -72,6 +81,10 @@ Shader "RustamKhonoff/UShape"
             };
 
             sampler2D _StyleTex, _MainTex;
+            #ifdef USHAPE_SPRITE
+            sampler2D _SpriteField, _SpriteArt;
+            float4 _SpriteMetrics;
+            #endif
             half4 _Color;
             float _UShapeBlinkTime;
             int _UIVertexColorAlwaysGammaSpace;
@@ -82,7 +95,7 @@ Shader "RustamKhonoff/UShape"
             // Matches StyleWidth and Capacity in PanelAtlas. Unfiltered reads are safe at texel centers.
             float4 style(float slot, float entry)
             {
-                return tex2Dlod(_StyleTex, float4((entry + .5) / 35., (slot + .5) / 64., 0, 0));
+                return tex2Dlod(_StyleTex, float4((entry + .5) / 36., (slot + .5) / 64., 0, 0));
             }
 
             float2 gradientPoint(float2 position, float2 size, float4 transform, float2 direction)
@@ -188,16 +201,38 @@ Shader "RustamKhonoff/UShape"
 
                 float slot = v.instance.x;
                 float2 size = v.instance.yz * 2.;
+                #ifndef USHAPE_SPRITE
                 float4 radii = style(slot, 0.);
                 float2 horizontal = max(float2(radii.x + radii.y, radii.w + radii.z), .001);
                 float2 vertical = max(float2(radii.x + radii.w, radii.y + radii.z), .001);
                 float factor = min(1., min(size.x / max(horizontal.x, horizontal.y), size.y / max(vertical.x, vertical.y)));
                 o.radii = radii * factor;
+                #endif
                 o.effects = style(slot, 1.);
                 o.fill = style(slot, 2.);
                 uint flags = (uint)o.effects.z;
+                #ifdef USHAPE_SPRITE
+                float2 distanceRange = size * _SpriteMetrics.zw;
+                o.spriteMapping = float3(1. / size, min(distanceRange.x, distanceRange.y));
+                o.effects.xy = min(o.effects.xy, .95 * o.spriteMapping.z);
+                // Only pulse changes the alpha of a solid sprite stroke.
+                o.borderStroke = animatedStroke(slot, 29., o.effects.x > 0. && (flags & (12u << 5u)) == (8u << 5u) ? 8u : 0u);
+                o.outlineStroke = animatedStroke(slot, 30., o.effects.y > 0. && (flags & (12u << 9u)) == (8u << 9u) ? 8u : 0u);
+                #else
+                o.borderInsets = 0.;
+                UNITY_BRANCH
+                if (o.effects.x > 0.)
+                {
+                    o.borderInsets = style(slot, 35.) * o.effects.x;
+                    if (all(o.borderInsets == o.borderInsets.x))
+                        o.effects.x = o.borderInsets.x;
+                    else
+                        flags |= 1u << 17u;
+                    o.effects.z = (float)flags;
+                }
                 o.borderStroke = animatedStroke(slot, 29., o.effects.x > 0. ? (flags >> 5u) & 15u : 0u);
                 o.outlineStroke = animatedStroke(slot, 30., o.effects.y > 0. ? (flags >> 9u) & 15u : 0u);
+                #endif
                 o.fillSpec = 0;
                 UNITY_BRANCH
                 if ((flags & 4u) != 0u)
@@ -208,9 +243,11 @@ Shader "RustamKhonoff/UShape"
                 }
 
                 o.pointer = 0;
+                #ifndef USHAPE_SPRITE
                 UNITY_BRANCH
                 if ((flags & 16u) != 0u)
                     o.pointer = fitPointer(style(slot, 27.), v.instance.yz, o.radii);
+                #endif
 
                 o.blink = 0;
                 o.blinkColor = 0;
@@ -221,7 +258,12 @@ Shader "RustamKhonoff/UShape"
                 o.innerReach = 0;
                 UNITY_BRANCH
                 if ((uint)o.effects.w >= 8u)
+                {
                     o.innerReach = style(slot, 28.);
+                    #ifdef USHAPE_SPRITE
+                    o.innerReach.x = 1.42 * length(max(o.innerReach.xy, o.innerReach.zw));
+                    #endif
+                }
 
                 uint fillMode = (flags >> 14u) & 3u;
                 UNITY_BRANCH
@@ -229,7 +271,7 @@ Shader "RustamKhonoff/UShape"
                 {
                     float amount = style(slot, 34.).r;
                     if (amount >= 1.)
-                        o.effects.z = (float)(flags & 16383u);
+                        o.effects.z = (float)(flags & ~(3u << 14u));
                     else if (amount > 0.)
                     {
                         if (fillMode == 3u)
@@ -321,6 +363,10 @@ Shader "RustamKhonoff/UShape"
 
             float shapeDistance(Varyings i, float2 p, bool uniformRadius)
             {
+                #ifdef USHAPE_SPRITE
+                float2 uv = p * i.spriteMapping.xy * _SpriteMetrics.xy + .5;
+                return (tex2Dlod(_SpriteField, float4(uv, 0., 0.)).r * 2. - 1.) * i.spriteMapping.z;
+                #else
                 float panel = panelDistance(p, i.instance.yz, i.radii, uniformRadius);
                 uint side = (uint)i.pointer.x;
                 UNITY_BRANCH
@@ -350,12 +396,47 @@ Shader "RustamKhonoff/UShape"
                     nearest = otherPanelEdgesSquared(oriented, halfSize, radiiOnPointerSide(i.radii, side), nearest);
                 }
                 return (insidePointer || panel < 0. ? -1. : 1.) * sqrt(nearest);
+                #endif
             }
 
             float coverage(float distance, float aa)
             {
                 return 1. - smoothstep(-aa, aa, distance);
             }
+
+            #ifndef USHAPE_SPRITE
+            float insetCornerDistance(float2 q, float radius, float2 inset, float straightDistance)
+            {
+                float2 axes = radius - inset;
+                if (any(axes <= .0001)) return straightDistance;
+                if (axes.x == axes.y) return max(straightDistance, length(q) - axes.x);
+
+                // The inner quarter ellipse keeps the outer arc's center. With a
+                // zero inset on one axis, the two edges meet at the unpainted side.
+                float2 unit = q / axes;
+                float sdf = (dot(unit, unit) - 1.) / max(.0001, 2. * length(unit / axes));
+                return max(straightDistance, sdf);
+            }
+
+            float partialBorderInset(Varyings i, float2 p)
+            {
+                float4 inset = i.borderInsets;
+                float2 lower = i.instance.yz + p;
+                float2 upper = i.instance.yz - p;
+                float2 edges = min(lower - inset.xy, upper - inset.zw);
+                float straight = -min(edges.x, edges.y);
+                float4 r = i.radii;
+                if (max(lower.x, upper.y) < r.x)
+                    return insetCornerDistance(r.x - float2(lower.x, upper.y), r.x, inset.xw, straight);
+                if (max(upper.x, upper.y) < r.y)
+                    return insetCornerDistance(r.y - upper, r.y, inset.zw, straight);
+                if (max(upper.x, lower.y) < r.z)
+                    return insetCornerDistance(r.z - float2(upper.x, lower.y), r.z, inset.zy, straight);
+                if (max(lower.x, lower.y) < r.w)
+                    return insetCornerDistance(r.w - lower, r.w, inset.xy, straight);
+                return straight;
+            }
+            #endif
 
             float fillCoverage(Varyings i, uint mode, float aa)
             {
@@ -372,7 +453,9 @@ Shader "RustamKhonoff/UShape"
                 return coverage(parameters.x >= 0. ? max(start, end) : min(start, end), aa);
             }
 
+            #ifndef USHAPE_SPRITE
             #include "ShapeStroke.cginc"
+            #endif
 
             half4 sampleRamp(float slot, float lane, half4 tint, float2 q, float2 spec)
             {
@@ -403,8 +486,11 @@ Shader "RustamKhonoff/UShape"
 
             half4 over(half4 under, half4 top) { return top + under * (1. - top.a); }
 
-            bool innerShadowsMayContribute(Varyings i, float aa)
+            bool innerShadowsMayContribute(Varyings i, float aa, float bodyDistance)
             {
+                #ifdef USHAPE_SPRITE
+                return bodyDistance + i.innerReach.x + aa + .02 * i.spriteMapping.z >= 0.;
+                #else
                 float2 position = i.panelAndFillPoint.xy;
                 float2 halfSize = i.instance.yz;
                 float2 margin = min(halfSize + position - i.innerReach.xy, halfSize - position - i.innerReach.zw);
@@ -412,6 +498,7 @@ Shader "RustamKhonoff/UShape"
                 // Offsets and blur determine the straight edge bands. A rounded
                 // corner can only contribute where both axes are close to its edges.
                 return min(margin.x, margin.y) < aa || max(margin.x, margin.y) < radius + aa;
+                #endif
             }
 
             half4 composeShadows(Varyings i, float aa, bool uniformRadius, int count, bool outer, float bodyDistance)
@@ -423,6 +510,11 @@ Shader "RustamKhonoff/UShape"
                 {
                     float entry = start + layer * 2.;
                     float4 shadow = style(i.instance.x, entry + 1.);
+                    #ifdef USHAPE_SPRITE
+                    float limit = .95 * i.spriteMapping.z;
+                    shadow.w = clamp(shadow.w, -limit, limit);
+                    shadow.z = min(shadow.z, limit - abs(shadow.w));
+                    #endif
                     float distance = bodyDistance;
                     UNITY_BRANCH
                     if (any(shadow.xy != 0.))
@@ -446,15 +538,25 @@ Shader "RustamKhonoff/UShape"
                 int outerCount = (int)(shadowCounts & 7u);
                 int innerCount = (int)(shadowCounts >> 3u);
                 float2 position = i.panelAndFillPoint.xy;
-                float distance = shapeDistance(i, position, uniformRadius);
                 // Local pixel size stays stable across UV discontinuities at adjacent panels.
                 float2 dx = ddx(position);
                 float2 dy = ddy(position);
                 float aa = sqrt(max(1e-8, max(dot(dx, dx), dot(dy, dy))));
                 #ifdef UNITY_UI_CLIP_RECT
                 float2 clipFactor = saturate((_ClipRect.zw - _ClipRect.xy - abs(i.mask.xy)) * i.mask.zw);
+                UNITY_BRANCH
+                if (any(clipFactor <= 0.))
+                {
+                    #ifdef UNITY_UI_ALPHACLIP
+                    clip(-1.);
+                    #else
+                    if (i.instance.w > .5 && !frontFace) clip(-1.);
+                    #endif
+                    return 0.;
+                }
                 #endif
 
+                float distance = shapeDistance(i, position, uniformRadius);
                 UNITY_BRANCH
                 if (i.instance.w > .5)
                 {
@@ -475,10 +577,30 @@ Shader "RustamKhonoff/UShape"
                     clip(_ColorMask - .5);
                 }
                 float body = coverage(distance, aa);
-                float interior = i.effects.x > 0. ? coverage(distance + i.effects.x, aa) : body;
+                float interior = body;
+                if (i.effects.x > 0.)
+                {
+                    #ifndef USHAPE_SPRITE
+                    UNITY_BRANCH
+                    if ((flags & (1u << 17u)) == 0u)
+                        interior = coverage(distance + i.effects.x, aa);
+                    else if (body > 0.)
+                    {
+                        float insetDistance = partialBorderInset(i, position);
+                        UNITY_BRANCH
+                        if (i.pointer.x > 0.)
+                            insetDistance = distance + max(0., insetDistance -
+                                panelDistance(position, i.instance.yz, i.radii, uniformRadius));
+                        interior = min(body, coverage(insetDistance, aa));
+                    }
+                    #else
+                    interior = coverage(distance + i.effects.x, aa);
+                    #endif
+                }
                 float border = body - interior;
                 float outline = i.effects.y > 0. && body < 1. ? coverage(distance - i.effects.y, aa) - body : 0.;
 
+                #ifndef USHAPE_SPRITE
                 uint borderMode = (flags >> 5u) & 15u;
                 uint outlineMode = (flags >> 9u) & 15u;
                 uint borderPattern = borderMode & 3u;
@@ -495,6 +617,7 @@ Shader "RustamKhonoff/UShape"
                         i.effects.x, distance + i.effects.x * .5, aa);
                     interior = body - border;
                 }
+                #endif
 
                 half4 surface = 0;
                 UNITY_BRANCH
@@ -512,9 +635,14 @@ Shader "RustamKhonoff/UShape"
                         UNITY_BRANCH
                         if ((flags & 4u) != 0u)
                             paint = sampleRamp(slot, 0., paint, i.panelAndFillPoint.zw, i.fillSpec.xw);
+                        #ifdef USHAPE_SPRITE
+                        UNITY_BRANCH
+                        if ((flags & 65536u) != 0u)
+                            paint *= tex2Dlod(_SpriteArt, float4(position * i.spriteMapping.xy + .5, 0., 0.));
+                        #endif
                         half4 fill = premultiply(paint, 1.);
                         UNITY_BRANCH
-                        if (innerCount > 0 && innerShadowsMayContribute(i, aa))
+                        if (innerCount > 0 && innerShadowsMayContribute(i, aa, distance))
                             fill = over(fill, composeShadows(i, aa, uniformRadius, innerCount, false, distance));
                         surface += fill * (interior * amountCoverage);
                     }
@@ -536,11 +664,13 @@ Shader "RustamKhonoff/UShape"
                 UNITY_BRANCH
                 if (outline > 0.)
                 {
+                    #ifndef USHAPE_SPRITE
                     UNITY_BRANCH
                     if (outlinePattern != 0u)
                         outline *= strokePatternMask(outlinePattern, i.outlineStroke, travel,
                             i.effects.y, distance - i.effects.y * .5, aa);
                     if (outline > 0.)
+                    #endif
                         surface += premultiply(sampleStrokePaint(i, slot, 2., style(slot, 8.), style(slot, 9.)), outline * i.outlineStroke.w);
                 }
 

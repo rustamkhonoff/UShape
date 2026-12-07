@@ -35,6 +35,7 @@ namespace UShape
         private readonly Texture2D styles;
         private readonly Texture2D ramps;
         private readonly Gradient[] rampSnapshots = new Gradient[Capacity * PaintCount];
+        private Dictionary<SpriteShapeAsset, (Material material, int users)> spriteMaterials;
         private bool stylesDirty;
         private bool rampsDirty;
 
@@ -102,6 +103,36 @@ namespace UShape
             {
                 Canvas.preWillRenderCanvases -= FlushStyles;
                 Canvas.willRenderCanvases -= UploadDirtyPages;
+            }
+        }
+
+        public Material AcquireSpriteMaterial(SpriteShapeAsset asset)
+        {
+            spriteMaterials ??= new Dictionary<SpriteShapeAsset, (Material, int)>();
+            if (spriteMaterials.TryGetValue(asset, out var entry))
+            {
+                spriteMaterials[asset] = (entry.material, entry.users + 1);
+                return entry.material;
+            }
+
+            var material = new Material(Material) { name = "UShape Sprite Batch", hideFlags = HideFlags.HideAndDontSave };
+            material.EnableKeyword("USHAPE_SPRITE");
+            material.SetTexture("_SpriteField", asset.DistanceField);
+            material.SetTexture("_SpriteArt", asset.Artwork);
+            material.SetVector("_SpriteMetrics", asset.Metrics);
+            spriteMaterials.Add(asset, (material, 1));
+            return material;
+        }
+
+        public void ReleaseSpriteMaterial(SpriteShapeAsset asset)
+        {
+            if (!spriteMaterials.TryGetValue(asset, out var entry)) return;
+            if (entry.users > 1)
+                spriteMaterials[asset] = (entry.material, entry.users - 1);
+            else
+            {
+                spriteMaterials.Remove(asset);
+                DestroyResource(entry.material);
             }
         }
 
@@ -179,10 +210,21 @@ namespace UShape
             var r = element.cornerRadii;
             var radii = new Color(Mathf.Max(0, r.x), Mathf.Max(0, r.y), Mathf.Max(0, r.z), Mathf.Max(0, r.w));
             var fillGradient = GetGradient(element.fill);
-            bool hasPointer = element.pointer.IsVisible;
+            var sprite = element as SpriteShape;
+            bool hasPointer = !sprite && element.pointer.IsVisible;
             int flags = (fillGradient != null ? 4 : 0)
                 | (radii.r == radii.g && radii.r == radii.b && radii.r == radii.a ? 8 : 0)
                 | (hasPointer ? 16 : 0);
+            if (sprite && sprite.UseSpriteColors) flags |= 1 << 16;
+            if (!sprite)
+            {
+                var sides = element.BorderSides;
+                row.Set(StyleTransition.BorderSidesEntry, new Color(
+                    (sides & ShapeBorderSides.Left) != 0 ? 1 : 0,
+                    (sides & ShapeBorderSides.Bottom) != 0 ? 1 : 0,
+                    (sides & ShapeBorderSides.Right) != 0 ? 1 : 0,
+                    (sides & ShapeBorderSides.Top) != 0 ? 1 : 0));
+            }
 
             // Four bits per stroke: two for pattern, two for motion.
             flags |= EncodeStroke(element.borderWidth, element.borderStroke, row, BorderStrokeEntry) << 5;

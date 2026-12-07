@@ -7,7 +7,7 @@ using Button = UnityEngine.UIElements.Button;
 
 namespace UShape
 {
-    [CustomEditor(typeof(Shape)), CanEditMultipleObjects]
+    [CustomEditor(typeof(Shape), true), CanEditMultipleObjects]
     public sealed class ShapeEditor : UnityEditor.Editor
     {
         private const string StylePath = "Packages/com.rustamkhonoff.ushape/Editor/ShapeInspector.uss";
@@ -35,6 +35,7 @@ namespace UShape
         private int group;
         private bool showInteraction;
         private SerializedObject rects;
+        private Sprite sourceSprite;
         private static readonly GUIContent RectPositionLabel = new GUIContent("Rect Position", "Anchored position of the RectTransform.");
         private static readonly GUIContent ScaleLabel = new GUIContent("Visual Scale", "Scale of the drawn shape around its center.");
         private static readonly GUIContent OffsetLabel = new GUIContent("Visual Offset", "Offset of the drawn shape, in local UI units.");
@@ -159,7 +160,7 @@ namespace UShape
                     DrawAppearance();
                     break;
                 case 1:
-                    DrawCornerRadius();
+                    if (!(target is SpriteShape)) DrawCornerRadius();
                     DrawStroke("Border", "borderWidth", "border", "borderStroke");
                     DrawStroke("Outline", "outlineWidth", "outline", "outlineStroke");
                     break;
@@ -225,6 +226,8 @@ namespace UShape
 
         private void DrawAppearance()
         {
+            bool sprite = target is SpriteShape;
+            if (sprite) DrawSpriteSource();
             EditorGUILayout.PropertyField(serializedObject.FindProperty("m_Color"), BaseColor);
             EditorGUILayout.PropertyField(serializedObject.FindProperty("styleTransitionDuration"), StyleTransition);
 
@@ -262,6 +265,32 @@ namespace UShape
             }
         }
 
+        private void DrawSpriteSource()
+        {
+            DrawSection("Sprite");
+            var asset = serializedObject.FindProperty("asset");
+            EditorGUILayout.PropertyField(asset, new GUIContent("Baked Sprite"));
+            EditorGUILayout.PropertyField(serializedObject.FindProperty("useSpriteColors"));
+            if (serializedObject.isEditingMultipleObjects) return;
+
+            sourceSprite = (Sprite)EditorGUILayout.ObjectField("Source Sprite", sourceSprite, typeof(Sprite), false);
+            using (new EditorGUI.DisabledScope(!sourceSprite))
+            {
+                if (!GUILayout.Button("Bake Sprite Shape")) return;
+            }
+            string path = EditorUtility.SaveFilePanelInProject("Save Sprite Shape", sourceSprite.name + " Shape", "asset",
+                "Choose where to save the reusable sprite distance field.");
+            if (string.IsNullOrEmpty(path)) return;
+            try
+            {
+                asset.objectReferenceValue = SpriteShapeBaker.Bake(sourceSprite, path);
+            }
+            catch (System.Exception exception)
+            {
+                Debug.LogException(exception, target);
+            }
+        }
+
         private void DrawEffects()
         {
             DrawSection("Blink");
@@ -279,6 +308,7 @@ namespace UShape
                 EditorGUILayout.PropertyField(blink.FindPropertyRelative("initialDelay"), new GUIContent("Initial Delay (s)"));
             }
 
+            if (target is SpriteShape) return;
             DrawSection("Pointer");
             var pointer = serializedObject.FindProperty("pointer");
             var side = pointer.FindPropertyRelative("side");
@@ -301,7 +331,10 @@ namespace UShape
         {
             DrawSection(label);
             EditorGUILayout.PropertyField(serializedObject.FindProperty(widthProperty));
+            if (widthProperty == "borderWidth" && !(target is SpriteShape))
+                EditorGUILayout.PropertyField(serializedObject.FindProperty("borderSides"), new GUIContent("Sides"));
             DrawPaint(serializedObject.FindProperty(paintProperty));
+            if (target is SpriteShape) return;
 
             var stroke = serializedObject.FindProperty(strokeProperty);
             var pattern = stroke.FindPropertyRelative("pattern");

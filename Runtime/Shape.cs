@@ -8,6 +8,16 @@ namespace UShape
 {
     public enum GradientType { Solid, Linear, Radial, Angular, Diamond }
     public enum ShapeFillMode { None, Horizontal, Vertical, Radial }
+    [Flags]
+    public enum ShapeBorderSides
+    {
+        None = 0,
+        Left = 1,
+        Bottom = 2,
+        Right = 4,
+        Top = 8,
+        All = Left | Bottom | Right | Top
+    }
     public enum PointerSide { None, Top, Right, Bottom, Left }
     public enum StrokePattern { Solid, Dashed, Dotted }
     public enum StrokeMotion { None, March, Pulse }
@@ -16,7 +26,7 @@ namespace UShape
     [AddComponentMenu("UI/Shape", 10)]
     [MovedFrom(true, "RustamKhonoff.UIElement", "RustamKhonoff.UIElement", "Element")]
     [RequireComponent(typeof(RectTransform), typeof(CanvasRenderer))]
-    public sealed class Shape : MaskableGraphic
+    public class Shape : MaskableGraphic
     {
         [Tooltip("Top-left, top-right, bottom-right, bottom-left, in local UI units.")]
         public Vector4 cornerRadii = new Vector4(16, 16, 16, 16);
@@ -32,6 +42,7 @@ namespace UShape
         };
         [SerializeField] private PanelBlink blink = PanelBlink.Default;
         [Min(0)] public float borderWidth;
+        [SerializeField] private ShapeBorderSides borderSides = ShapeBorderSides.All;
         public PanelPaint border = new PanelPaint();
         public PanelStroke borderStroke = PanelStroke.Default;
         [Min(0)] public float outlineWidth;
@@ -100,6 +111,11 @@ namespace UShape
         public ShapeFillMode FillMode { get => fillMode; set => SetVisual(ref fillMode, value); }
         public float FillAmount { get => fillAmount; set => SetVisual(ref fillAmount, Mathf.Clamp01(value)); }
         public float BorderWidth { get => borderWidth; set => SetVisual(ref borderWidth, Mathf.Max(0, value)); }
+        public ShapeBorderSides BorderSides
+        {
+            get => borderSides;
+            set => SetVisual(ref borderSides, value & ShapeBorderSides.All);
+        }
         public PanelPaint Border { get => border; set => ReplaceStyle(ref border, value); }
         public PanelStroke BorderStroke { get => borderStroke; set => SetVisual(ref borderStroke, value); }
         public float BorderPhase { get => borderStroke.phase; set => SetVisual(ref borderStroke.phase, value); }
@@ -171,6 +187,8 @@ namespace UShape
 
         internal float BlinkEpoch => blinkEpoch;
         internal bool HasLiveBlink => blinkClockRegistered;
+        internal PanelAtlas StyleAtlas => atlas;
+        internal virtual bool HasRenderableShape => true;
 
         public override Material defaultMaterial => atlas != null ? atlas.Material : base.defaultMaterial;
         public override Texture mainTexture => atlas != null ? atlas.Ramps : Texture2D.whiteTexture;
@@ -280,7 +298,7 @@ namespace UShape
             return true;
         }
 
-        private void SetVisual<T>(ref T field, T value, bool affectsPadding = false)
+        private protected void SetVisual<T>(ref T field, T value, bool affectsPadding = false)
         {
             if (StyleValue.Set(ref field, value)) QueueStyleUpdate(affectsPadding);
         }
@@ -467,7 +485,7 @@ namespace UShape
         private Vector4 GetPointerPadding()
         {
             var shape = Vector4.zero;
-            if (!pointer.IsVisible) return shape;
+            if (this is SpriteShape || !pointer.IsVisible) return shape;
 
             switch (pointer.side)
             {
@@ -517,7 +535,7 @@ namespace UShape
         {
             vh.Clear();
             meshWritesStencil = WritesStencil;
-            if (atlas == null) return;
+            if (atlas == null || !HasRenderableShape) return;
             if (styleDirty) WriteStyle(true, Time.unscaledTimeAsDouble);
 
             Rect r = GetPixelAdjustedRect();

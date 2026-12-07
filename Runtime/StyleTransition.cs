@@ -7,7 +7,8 @@ namespace UShape
     internal sealed class StyleTransition
     {
         internal const int FillAmountEntry = 34;
-        internal const int RowWidth = FillAmountEntry + 1;
+        internal const int BorderSidesEntry = FillAmountEntry + 1;
+        internal const int RowWidth = BorderSidesEntry + 1;
         private const int Widths = 1;
         private const int OuterStart = 11;
         private const int InnerStart = 19;
@@ -32,7 +33,7 @@ namespace UShape
             int liveFlags = (int)live.b, targetFlags = (int)desired.b;
             int liveShadows = (int)live.a, targetShadows = (int)desired.a;
 
-            ulong blend = Bit(0) | Bit(Widths) | Bit(2) | Bit(5) | Bit(8) | Bit(FillAmountEntry);
+            ulong blend = Bit(0) | Bit(Widths) | Bit(2) | Bit(5) | Bit(8) | Bit(FillAmountEntry) | Bit(BorderSidesEntry);
             for (int paint = 3; paint <= 9; paint += 3)
                 if (Target[paint].r > 0 && Target[paint].r == data[start + paint].r)
                     blend |= Bit(paint) | Bit(paint + 1);
