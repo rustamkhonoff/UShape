@@ -81,7 +81,9 @@ Shader "RustamKhonoff/UShape"
                 UNITY_VERTEX_OUTPUT_STEREO
             };
 
-            sampler2D _StyleTex, _GradientTex;
+            // The style texture stores packed integer flags that must survive sampling exactly.
+            sampler2D_float _StyleTex;
+            sampler2D _GradientTex;
             #ifdef USHAPE_SPRITE
             sampler2D _SpriteField, _SpriteArt;
             float4 _SpriteMetrics;
