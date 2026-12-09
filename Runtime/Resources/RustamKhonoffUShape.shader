@@ -489,6 +489,19 @@ Shader "RustamKhonoff/UShape"
 
             half4 over(half4 under, half4 top) { return top + under * (1. - top.a); }
 
+            half4 finishSurface(half4 surface, half4 tint, float clipAlpha)
+            {
+                surface.rgb *= tint.rgb * tint.a;
+                surface.a *= tint.a;
+                #ifdef UNITY_UI_CLIP_RECT
+                surface *= clipAlpha;
+                #endif
+                #ifdef UNITY_UI_ALPHACLIP
+                clip(surface.a - .001);
+                #endif
+                return surface;
+            }
+
             bool innerShadowsMayContribute(Varyings i, float aa, float bodyDistance)
             {
                 #ifdef USHAPE_SPRITE
@@ -534,17 +547,14 @@ Shader "RustamKhonoff/UShape"
 
             half4 frag(Varyings i, bool frontFace : SV_IsFrontFace) : SV_Target
             {
-                float slot = i.instance.x;
                 uint flags = (uint)i.effects.z;
                 bool uniformRadius = (flags & 8u) != 0u;
-                uint shadowCounts = (uint)i.effects.w;
-                int outerCount = (int)(shadowCounts & 7u);
-                int innerCount = (int)(shadowCounts >> 3u);
                 float2 position = i.panelAndFillPoint.xy;
                 // Local pixel size stays stable across UV discontinuities at adjacent panels.
                 float2 dx = ddx(position);
                 float2 dy = ddy(position);
-                float aa = sqrt(max(1e-8, max(dot(dx, dx), dot(dy, dy))));
+                float pixelSizeSquared = max(1e-8, max(dot(dx, dx), dot(dy, dy)));
+                float clipAlpha = 1.;
                 #ifdef UNITY_UI_CLIP_RECT
                 float2 clipFactor = saturate((_ClipRect.zw - _ClipRect.xy - abs(i.mask.xy)) * i.mask.zw);
                 UNITY_BRANCH
@@ -557,8 +567,31 @@ Shader "RustamKhonoff/UShape"
                     #endif
                     return 0.;
                 }
+                clipAlpha = clipFactor.x * clipFactor.y;
                 #endif
 
+                #ifndef USHAPE_SPRITE
+                // Gradient, pointer, blink, fill cutoff and unequal border insets use the full path.
+                const uint complexFill = 4u | 16u | (1u << 13u) | (3u << 14u) | (1u << 17u);
+                UNITY_BRANCH
+                if (uniformRadius && (flags & complexFill) == 0u && i.effects.w < 8. && i.instance.w < .5)
+                {
+                    float2 margin = i.instance.yz - abs(position);
+                    float insetMargin = min(margin.x, margin.y) - i.effects.x;
+                    // Outside the corner arcs, the nearest straight edge determines coverage.
+                    // Beyond the antialiasing band, fill coverage is one and edge effects are zero.
+                    UNITY_BRANCH
+                    if (max(margin.x, margin.y) > i.radii.x && insetMargin > 0.
+                        && insetMargin * insetMargin > pixelSizeSquared)
+                        return finishSurface(premultiply(i.fill, 1.), i.color, clipAlpha);
+                }
+                #endif
+
+                float aa = sqrt(pixelSizeSquared);
+                float slot = i.instance.x;
+                uint shadowCounts = (uint)i.effects.w;
+                int outerCount = (int)(shadowCounts & 7u);
+                int innerCount = (int)(shadowCounts >> 3u);
                 float distance = shapeDistance(i, position, uniformRadius);
                 UNITY_BRANCH
                 if (i.instance.w > .5)
@@ -684,15 +717,7 @@ Shader "RustamKhonoff/UShape"
                     surface = over(outer * (1. - body), surface);
                 }
 
-                surface.rgb *= i.color.rgb * i.color.a;
-                surface.a *= i.color.a;
-                #ifdef UNITY_UI_CLIP_RECT
-                surface *= clipFactor.x * clipFactor.y;
-                #endif
-                #ifdef UNITY_UI_ALPHACLIP
-                clip(surface.a - .001);
-                #endif
-                return surface;
+                return finishSurface(surface, i.color, clipAlpha);
             }
             ENDCG
         }
