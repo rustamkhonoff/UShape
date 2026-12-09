@@ -36,6 +36,7 @@ namespace UShape
         private readonly Texture2D ramps;
         private readonly Gradient[] rampSnapshots = new Gradient[Capacity * PaintCount];
         private Dictionary<SpriteShapeAsset, (Material material, int users)> spriteMaterials;
+        private Material gradientMaterial;
         private bool stylesDirty;
         private bool rampsDirty;
 
@@ -98,6 +99,7 @@ namespace UShape
             Pages.Remove(this);
             DirtyPages.Remove(this);
             DestroyResource(Material);
+            if (gradientMaterial) DestroyResource(gradientMaterial);
             DestroyResource(styles);
             DestroyResource(ramps);
             if (Pages.Count == 0)
@@ -105,6 +107,14 @@ namespace UShape
                 Canvas.preWillRenderCanvases -= FlushStyles;
                 Canvas.willRenderCanvases -= UploadDirtyPages;
             }
+        }
+
+        public Material GetGradientMaterial()
+        {
+            if (gradientMaterial) return gradientMaterial;
+            gradientMaterial = new Material(Material) { name = "UShape Gradient Batch", hideFlags = HideFlags.HideAndDontSave };
+            gradientMaterial.EnableKeyword("USHAPE_GRADIENT_CENTER");
+            return gradientMaterial;
         }
 
         public Material AcquireSpriteMaterial(SpriteShapeAsset asset)
@@ -275,7 +285,7 @@ namespace UShape
             return mode;
         }
 
-        private static Gradient GetGradient(PanelPaint paint) =>
+        internal static Gradient GetGradient(PanelPaint paint) =>
             paint != null && paint.type != GradientType.Solid ? paint.gradient : null;
 
         private readonly struct StyleRow

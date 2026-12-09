@@ -157,6 +157,7 @@ namespace UShape
         public List<PanelShadow> AdditionalInnerShadows => extraInnerShadows ??= new List<PanelShadow>();
 
         private PanelAtlas atlas;
+        private bool useGradientMaterial;
         private int slot = -1;
         private bool styleDirty = true;
         private bool paddingDirty;
@@ -269,7 +270,8 @@ namespace UShape
         internal PanelAtlas StyleAtlas => atlas;
         internal virtual bool HasRenderableShape => true;
 
-        public override Material defaultMaterial => atlas != null ? atlas.Material : base.defaultMaterial;
+        public override Material defaultMaterial => atlas == null ? base.defaultMaterial
+            : useGradientMaterial ? atlas.GetGradientMaterial() : atlas.Material;
         public override Texture mainTexture => atlas != null ? atlas.Ramps : Texture2D.whiteTexture;
 
         protected override void OnEnable()
@@ -306,6 +308,7 @@ namespace UShape
             }
             atlas?.Release(slot);
             atlas = null;
+            useGradientMaterial = false;
             slot = -1;
             paddingDirty = false;
         }
@@ -614,6 +617,13 @@ namespace UShape
             pointerPadding = nextPointer;
             hasWrittenStyle = true;
             styleDirty = false;
+
+            // Both materials can render a transition. Select the fast path for its target style.
+            bool needsGradientMaterial = !(this is SpriteShape) && PanelAtlas.GetGradient(RenderFill) != null;
+            if (useGradientMaterial == needsGradientMaterial) return;
+            useGradientMaterial = needsGradientMaterial;
+            if (CanvasUpdateRegistry.IsRebuildingGraphics()) base.UpdateMaterial();
+            else SetMaterialDirty();
         }
 
         private void SyncBlinkClock()
