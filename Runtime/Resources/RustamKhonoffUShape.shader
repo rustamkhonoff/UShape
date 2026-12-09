@@ -481,6 +481,14 @@ Shader "RustamKhonoff/UShape"
                 return sampleRamp(slot, lane, tint, q, spec.xw);
             }
 
+            half4 sampleFillPaint(Varyings i, uint flags)
+            {
+                UNITY_BRANCH
+                if ((flags & 4u) != 0u)
+                    return sampleRamp(i.instance.x, 0., i.fill, i.panelAndFillPoint.zw, i.fillSpec.xw);
+                return i.fill;
+            }
+
             half4 premultiply(half4 color, float mask)
             {
                 half alpha = saturate(color.a) * mask;
@@ -571,8 +579,8 @@ Shader "RustamKhonoff/UShape"
                 #endif
 
                 #ifndef USHAPE_SPRITE
-                // Gradient, pointer, blink, fill cutoff and unequal border insets use the full path.
-                const uint complexFill = 4u | 16u | (1u << 13u) | (3u << 14u) | (1u << 17u);
+                // Pointer, blink, fill cutoff and unequal border insets use the full path.
+                const uint complexFill = 16u | (1u << 13u) | (3u << 14u) | (1u << 17u);
                 UNITY_BRANCH
                 if (uniformRadius && (flags & complexFill) == 0u && i.effects.w < 8. && i.instance.w < .5)
                 {
@@ -583,7 +591,7 @@ Shader "RustamKhonoff/UShape"
                     UNITY_BRANCH
                     if (max(margin.x, margin.y) > i.radii.x && insetMargin > 0.
                         && insetMargin * insetMargin > pixelSizeSquared)
-                        return finishSurface(premultiply(i.fill, 1.), i.color, clipAlpha);
+                        return finishSurface(premultiply(sampleFillPaint(i, flags), 1.), i.color, clipAlpha);
                 }
                 #endif
 
@@ -667,10 +675,7 @@ Shader "RustamKhonoff/UShape"
                     UNITY_BRANCH
                     if (amountCoverage > 0.)
                     {
-                        half4 paint = i.fill;
-                        UNITY_BRANCH
-                        if ((flags & 4u) != 0u)
-                            paint = sampleRamp(slot, 0., paint, i.panelAndFillPoint.zw, i.fillSpec.xw);
+                        half4 paint = sampleFillPaint(i, flags);
                         #ifdef USHAPE_SPRITE
                         UNITY_BRANCH
                         if ((flags & 65536u) != 0u)
