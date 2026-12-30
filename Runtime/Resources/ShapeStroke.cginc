@@ -33,15 +33,62 @@ float projectedFraction(float2 p, float2 from, float2 to)
     return saturate(dot(p - from, segment) / dot(segment, segment));
 }
 
+#ifdef USHAPE_CHAMFER
+void considerChamferEdge(float2 p, float2 from, float2 to, float start, float edgeLength,
+    inout float nearest, inout float travel)
+{
+    float2 segment = to - from;
+    float2 relative = p - from;
+    float t = saturate(dot(relative, segment) / max(dot(segment, segment), .000001));
+    float2 delta = relative - segment * t;
+    float distanceSquared = dot(delta, delta);
+    if (distanceSquared >= nearest) return;
+    nearest = distanceSquared;
+    travel = start + t * edgeLength;
+}
+
+float travelOnChamferedPanel(float2 p, float2 h, float4 r, float4 straight, float4 starts, float4 cuts)
+{
+    float2 topLeft = float2(-h.x + r.x, h.y);
+    float2 topRight = float2(h.x - r.y, h.y);
+    float2 rightTop = float2(h.x, h.y - r.y);
+    float2 rightBottom = float2(h.x, -h.y + r.z);
+    float2 bottomRight = float2(h.x - r.z, -h.y);
+    float2 bottomLeft = float2(-h.x + r.w, -h.y);
+    float2 leftBottom = float2(-h.x, -h.y + r.w);
+    float2 leftTop = float2(-h.x, h.y - r.x);
+    float nearest = 1e30;
+    float travel = 0.;
+    considerChamferEdge(p, topLeft, topRight, starts.x, straight.x, nearest, travel);
+    considerChamferEdge(p, topRight, rightTop, starts.x + straight.x, cuts.x, nearest, travel);
+    considerChamferEdge(p, rightTop, rightBottom, starts.y, straight.y, nearest, travel);
+    considerChamferEdge(p, rightBottom, bottomRight, starts.y + straight.y, cuts.y, nearest, travel);
+    considerChamferEdge(p, bottomRight, bottomLeft, starts.z, straight.z, nearest, travel);
+    considerChamferEdge(p, bottomLeft, leftBottom, starts.z + straight.z, cuts.z, nearest, travel);
+    considerChamferEdge(p, leftBottom, leftTop, starts.w, straight.w, nearest, travel);
+    considerChamferEdge(p, leftTop, topLeft, starts.w + straight.w, cuts.w, nearest, travel);
+    return travel;
+}
+#endif
+
 float2 strokeTravel(Varyings i, bool uniformRadius)
 {
     float2 h = i.instance.yz;
     float4 r = i.radii;
     float4 straight = max(0., h.xyxy * 2. - r - r.yzwx);
+    #ifdef USHAPE_CHAMFER
+    float4 cuts = r.yzwx * 1.4142135623730951;
+    float4 sections = straight + cuts;
+    #else
     float4 sections = straight + r.yzwx * 1.5707963267948966;
+    #endif
     float4 starts = float4(0., sections.x, sections.x + sections.y, sections.x + sections.y + sections.z);
     float total = starts.w + sections.w;
+    #ifdef USHAPE_CHAMFER
+    float travel = travelOnChamferedPanel(i.panelAndFillPoint.xy, h, r, straight, starts, cuts);
+    #else
     float travel = travelOnRoundedPanel(i.panelAndFillPoint.xy, h, r, straight, starts);
+    #endif
 
     uint side = (uint)i.pointer.x;
     UNITY_BRANCH

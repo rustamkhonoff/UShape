@@ -44,6 +44,7 @@ Shader "RustamKhonoff/UShape"
             #pragma multi_compile_local _ UNITY_UI_ALPHACLIP
             #pragma multi_compile_local _ USHAPE_SPRITE
             #pragma multi_compile_local_fragment _ USHAPE_GRADIENT_CENTER
+            #pragma multi_compile_local_fragment _ USHAPE_CHAMFER
             #include "UnityCG.cginc"
 
             struct Attributes
@@ -305,9 +306,25 @@ Shader "RustamKhonoff/UShape"
                 return o;
             }
 
+            #ifdef USHAPE_CHAMFER
+            float4 chamferPlanes(float2 p, float2 halfSize, float4 sizes)
+            {
+                float4 diagonals = float4(-p.x + p.y, p.x + p.y, p.x - p.y, -p.x - p.y);
+                return (diagonals + sizes - halfSize.x - halfSize.y) * .7071067811865475;
+            }
+
+            float maxCorner(float4 values)
+            {
+                return max(max(values.x, values.y), max(values.z, values.w));
+            }
+            #endif
+
             float panelDistance(float2 p, float2 halfSize, float4 radii, bool uniformRadius)
             {
                 float2 edge = halfSize - abs(p);
+                #ifdef USHAPE_CHAMFER
+                return max(-min(edge.x, edge.y), maxCorner(chamferPlanes(p, halfSize, radii)));
+                #else
                 UNITY_BRANCH
                 if (uniformRadius)
                 {
@@ -328,6 +345,7 @@ Shader "RustamKhonoff/UShape"
                 if (max(bottomLeft.x, bottomLeft.y) < radii.w)
                     return length(radii.w - bottomLeft) - radii.w;
                 return -min(edge.x, edge.y);
+                #endif
             }
 
             float segmentDistanceSquared(float2 p, float2 a, float2 b)
@@ -338,8 +356,12 @@ Shader "RustamKhonoff/UShape"
                 return dot(nearest, nearest);
             }
 
-            float arcDistanceSquared(float2 p, float2 center, float radius, float2 direction)
+            float cornerDistanceSquared(float2 p, float2 center, float radius, float2 direction)
             {
+                #ifdef USHAPE_CHAMFER
+                return segmentDistanceSquared(p, center + float2(direction.x * radius, 0.),
+                    center + float2(0., direction.y * radius));
+                #else
                 float2 q = (p - center) * direction;
                 if (min(q.x, q.y) >= 0.)
                 {
@@ -350,6 +372,7 @@ Shader "RustamKhonoff/UShape"
                 float2 endpoint = q.x > q.y ? float2(radius, 0.) : float2(0., radius);
                 float2 delta = q - endpoint;
                 return dot(delta, delta);
+                #endif
             }
 
             float otherPanelEdgesSquared(float2 p, float2 halfSize, float4 radii, float nearest)
@@ -359,10 +382,10 @@ Shader "RustamKhonoff/UShape"
                 nearest = min(nearest, segmentDistanceSquared(p, float2(-x, -y + radii.w), float2(-x, y - radii.x)));
                 nearest = min(nearest, segmentDistanceSquared(p, float2(x, -y + radii.z), float2(x, y - radii.y)));
                 nearest = min(nearest, segmentDistanceSquared(p, float2(-x + radii.w, -y), float2(x - radii.z, -y)));
-                nearest = min(nearest, arcDistanceSquared(p, float2(-x + radii.x, y - radii.x), radii.x, float2(-1., 1.)));
-                nearest = min(nearest, arcDistanceSquared(p, float2(x - radii.y, y - radii.y), radii.y, float2(1., 1.)));
-                nearest = min(nearest, arcDistanceSquared(p, float2(x - radii.z, -y + radii.z), radii.z, float2(1., -1.)));
-                return min(nearest, arcDistanceSquared(p, float2(-x + radii.w, -y + radii.w), radii.w, float2(-1., -1.)));
+                nearest = min(nearest, cornerDistanceSquared(p, float2(-x + radii.x, y - radii.x), radii.x, float2(-1., 1.)));
+                nearest = min(nearest, cornerDistanceSquared(p, float2(x - radii.y, y - radii.y), radii.y, float2(1., 1.)));
+                nearest = min(nearest, cornerDistanceSquared(p, float2(x - radii.z, -y + radii.z), radii.z, float2(1., -1.)));
+                return min(nearest, cornerDistanceSquared(p, float2(-x + radii.w, -y + radii.w), radii.w, float2(-1., -1.)));
             }
 
             float shapeDistance(Varyings i, float2 p, bool uniformRadius)
@@ -430,6 +453,13 @@ Shader "RustamKhonoff/UShape"
                 float2 edges = min(lower - inset.xy, upper - inset.zw);
                 float straight = -min(edges.x, edges.y);
                 float4 r = i.radii;
+                #ifdef USHAPE_CHAMFER
+                // Interpolate the inset between the two sides meeting at each cut.
+                float4 along = saturate(.5 + .5 * float4(lower.x - upper.y, upper.x - upper.y,
+                    upper.x - lower.y, lower.x - lower.y) / max(r, .0001));
+                float4 cutInset = lerp(inset.xzzx, inset.wwyy, along) * step(.00001, r);
+                return max(straight, maxCorner(chamferPlanes(p, i.instance.yz, r) + cutInset));
+                #else
                 if (max(lower.x, upper.y) < r.x)
                     return insetCornerDistance(r.x - float2(lower.x, upper.y), r.x, inset.xw, straight);
                 if (max(upper.x, upper.y) < r.y)
@@ -439,6 +469,7 @@ Shader "RustamKhonoff/UShape"
                 if (max(lower.x, lower.y) < r.w)
                     return insetCornerDistance(r.w - lower, r.w, inset.xy, straight);
                 return straight;
+                #endif
             }
             #endif
 
@@ -579,15 +610,26 @@ Shader "RustamKhonoff/UShape"
                 #else
                 const uint centerFill = 0u;
                 #endif
+                #ifdef USHAPE_CHAMFER
+                float centerCornerSize = maxCorner(i.radii);
+                bool canSkipEdges = true;
+                #else
+                float centerCornerSize = i.radii.x;
+                bool canSkipEdges = uniformRadius;
+                #endif
                 UNITY_BRANCH
-                if (uniformRadius && (flags & complexFill) == centerFill && i.effects.w < 8. && i.instance.w < .5)
+                if (canSkipEdges && (flags & complexFill) == centerFill && i.effects.w < 8. && i.instance.w < .5)
                 {
                     float2 margin = i.instance.yz - abs(position);
-                    float insetMargin = min(margin.x, margin.y) - i.effects.x;
-                    // Outside the corner arcs, the nearest straight edge determines coverage.
+                    float nearestEdge = min(margin.x, margin.y);
+                    #ifdef USHAPE_CHAMFER
+                    // The largest cut and the two closest sides bound the distance to any diagonal.
+                    nearestEdge = min(nearestEdge, (margin.x + margin.y - centerCornerSize) * .7071067811865475);
+                    #endif
+                    float insetMargin = nearestEdge - i.effects.x;
                     // Beyond the antialiasing band, fill coverage is one and edge effects are zero.
                     UNITY_BRANCH
-                    if (max(margin.x, margin.y) > i.radii.x && insetMargin > 0.
+                    if (max(margin.x, margin.y) > centerCornerSize && insetMargin > 0.
                         && insetMargin * insetMargin > pixelSizeSquared)
                     {
                         #ifdef USHAPE_GRADIENT_CENTER

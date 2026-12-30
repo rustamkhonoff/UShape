@@ -36,7 +36,9 @@ namespace UShape
         private readonly Texture2D ramps;
         private readonly Gradient[] rampSnapshots = new Gradient[Capacity * PaintCount];
         private Dictionary<SpriteShapeAsset, (Material material, int users)> spriteMaterials;
-        private Material gradientMaterial;
+        internal const int GradientVariant = 1;
+        internal const int ChamferVariant = 2;
+        private Material[] materialVariants;
         private bool stylesDirty;
         private bool rampsDirty;
 
@@ -99,7 +101,11 @@ namespace UShape
             Pages.Remove(this);
             DirtyPages.Remove(this);
             DestroyResource(Material);
-            if (gradientMaterial) DestroyResource(gradientMaterial);
+            if (materialVariants != null)
+            {
+                foreach (var variant in materialVariants)
+                    if (variant) DestroyResource(variant);
+            }
             DestroyResource(styles);
             DestroyResource(ramps);
             if (Pages.Count == 0)
@@ -109,12 +115,23 @@ namespace UShape
             }
         }
 
-        public Material GetGradientMaterial()
+        public Material GetMaterial(int variant)
         {
-            if (gradientMaterial) return gradientMaterial;
-            gradientMaterial = new Material(Material) { name = "UShape Gradient Batch", hideFlags = HideFlags.HideAndDontSave };
-            gradientMaterial.EnableKeyword("USHAPE_GRADIENT_CENTER");
-            return gradientMaterial;
+            if (variant == 0) return Material;
+            materialVariants ??= new Material[3];
+            int index = variant - 1;
+            if (materialVariants[index]) return materialVariants[index];
+
+            var material = new Material(Material) { hideFlags = HideFlags.HideAndDontSave };
+            bool gradient = (variant & GradientVariant) != 0;
+            bool chamfer = (variant & ChamferVariant) != 0;
+            if (gradient) material.EnableKeyword("USHAPE_GRADIENT_CENTER");
+            if (chamfer) material.EnableKeyword("USHAPE_CHAMFER");
+            material.name = chamfer
+                ? gradient ? "UShape Chamfer Gradient Batch" : "UShape Chamfer Batch"
+                : "UShape Gradient Batch";
+            materialVariants[index] = material;
+            return material;
         }
 
         public Material AcquireSpriteMaterial(SpriteShapeAsset asset)

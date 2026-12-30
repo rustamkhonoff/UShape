@@ -33,6 +33,7 @@ namespace UShape
         public ShapeStyleValue<float> fillAmount = new ShapeStyleValue<float> { value = 1f };
 
         [Header("Edges")]
+        public ShapeStyleValue<ShapeCornerType> cornerType;
         public ShapeStyleValue<Vector4> cornerRadii;
         public ShapeStyleValue<float> borderWidth;
         public ShapeStyleValue<ShapeBorderSides> borderSides = new ShapeStyleValue<ShapeBorderSides> { value = ShapeBorderSides.All };
@@ -67,6 +68,7 @@ namespace UShape
                 static s => s.Fill, static (s, v) => s.Fill = v),
             Value(static (ShapeStyle s) => ref s.fillMode, static (s, v) => s.FillMode = v),
             Value(static (ShapeStyle s) => ref s.fillAmount, static (s, v) => s.FillAmount = v),
+            Value(static (ShapeStyle s) => ref s.cornerType, static (s, v) => s.CornerType = v),
             Value(static (ShapeStyle s) => ref s.cornerRadii, static (s, v) => s.CornerRadii = v),
             Value(static (ShapeStyle s) => ref s.borderWidth, static (s, v) => s.BorderWidth = v),
             Value(static (ShapeStyle s) => ref s.borderSides, static (s, v) => s.BorderSides = v),

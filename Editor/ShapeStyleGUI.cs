@@ -57,8 +57,13 @@ namespace UShape
                 case 1:
                     if (!sprite)
                     {
-                        DrawSection("Corner Radius");
-                        DrawBlock("cornerRadii", "Corner Radius", DrawCornerRadius);
+                        DrawSection("Corners");
+                        var type = Find("cornerType");
+                        DrawField("cornerType", "Corner Type");
+                        var cornerValue = overrides ? type.FindPropertyRelative("value") : type;
+                        string label = overrides || cornerValue.hasMultipleDifferentValues ? "Corner Size"
+                            : cornerValue.intValue == (int)ShapeCornerType.Chamfer ? "Chamfer Size" : "Corner Radius";
+                        DrawBlock("cornerRadii", label, DrawCornerRadius);
                     }
                     DrawStroke("Border", "borderWidth", "border", "borderStroke");
                     DrawStroke("Outline", "outlineWidth", "outline", "outlineStroke");

@@ -6,6 +6,7 @@ using UnityEngine.Scripting.APIUpdating;
 
 namespace UShape
 {
+    public enum ShapeCornerType { Rounded, Chamfer }
     public enum GradientType { Solid, Linear, Radial, Angular, Diamond }
     public enum ShapeFillMode { None, Horizontal, Vertical, Radial }
     [Flags]
@@ -28,7 +29,8 @@ namespace UShape
     [RequireComponent(typeof(RectTransform), typeof(CanvasRenderer))]
     public class Shape : MaskableGraphic, IShapeStyleTarget
     {
-        [Tooltip("Top-left, top-right, bottom-right, bottom-left, in local UI units.")]
+        [SerializeField] private ShapeCornerType cornerType;
+        [Tooltip("Top-left, top-right, bottom-right, bottom-left, in local UI units. Chamfer sizes are measured along the edges.")]
         public Vector4 cornerRadii = new Vector4(16, 16, 16, 16);
         public PanelPaint fill = new PanelPaint();
         [SerializeField] private ShapeFillMode fillMode;
@@ -110,6 +112,7 @@ namespace UShape
         }
 
         public Color BaseColor { get => color; set => color = value; }
+        public ShapeCornerType CornerType { get => cornerType; set => SetVisual(ref cornerType, value); }
         public Vector4 CornerRadii { get => cornerRadii; set => SetVisual(ref cornerRadii, value); }
         public PanelPaint Fill { get => fill; set => ReplaceStyle(ref fill, value); }
         public ShapeFillMode FillMode { get => fillMode; set => SetVisual(ref fillMode, value); }
@@ -157,7 +160,7 @@ namespace UShape
         public List<PanelShadow> AdditionalInnerShadows => extraInnerShadows ??= new List<PanelShadow>();
 
         private PanelAtlas atlas;
-        private bool useGradientMaterial;
+        private int materialVariant;
         private int slot = -1;
         private bool styleDirty = true;
         private bool paddingDirty;
@@ -231,6 +234,7 @@ namespace UShape
             value.HasValue ? value.Value.Or(fallback) : fallback;
 
         private Color RenderTint => Resolve(activeLayers?.baseColor, color);
+        internal ShapeCornerType RenderCornerType => Resolve(activeLayers?.cornerType, cornerType);
         internal Vector4 RenderCornerRadii => Resolve(activeLayers?.cornerRadii, cornerRadii);
         internal ShapeFillMode RenderFillMode => Resolve(activeLayers?.fillMode, fillMode);
         internal float RenderFillAmount => Mathf.Clamp01(Resolve(activeLayers?.fillAmount, fillAmount));
@@ -271,7 +275,7 @@ namespace UShape
         internal virtual bool HasRenderableShape => true;
 
         public override Material defaultMaterial => atlas == null ? base.defaultMaterial
-            : useGradientMaterial ? atlas.GetGradientMaterial() : atlas.Material;
+            : atlas.GetMaterial(materialVariant);
         public override Texture mainTexture => atlas != null ? atlas.Ramps : Texture2D.whiteTexture;
 
         protected override void OnEnable()
@@ -308,7 +312,7 @@ namespace UShape
             }
             atlas?.Release(slot);
             atlas = null;
-            useGradientMaterial = false;
+            materialVariant = 0;
             slot = -1;
             paddingDirty = false;
         }
@@ -618,10 +622,14 @@ namespace UShape
             hasWrittenStyle = true;
             styleDirty = false;
 
-            // Both materials can render a transition. Select the fast path for its target style.
-            bool needsGradientMaterial = !(this is SpriteShape) && PanelAtlas.GetGradient(RenderFill) != null;
-            if (useGradientMaterial == needsGradientMaterial) return;
-            useGradientMaterial = needsGradientMaterial;
+            int variant = 0;
+            if (!(this is SpriteShape))
+            {
+                if (PanelAtlas.GetGradient(RenderFill) != null) variant |= PanelAtlas.GradientVariant;
+                if (RenderCornerType == ShapeCornerType.Chamfer) variant |= PanelAtlas.ChamferVariant;
+            }
+            if (materialVariant == variant) return;
+            materialVariant = variant;
             if (CanvasUpdateRegistry.IsRebuildingGraphics()) base.UpdateMaterial();
             else SetMaterialDirty();
         }
