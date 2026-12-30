@@ -297,6 +297,11 @@ Shader "RustamKhonoff/UShape"
                     }
                 }
 
+                // Tell the fragment shader when a pixel away from every edge needs more than its fill.
+                if (o.blinkColor.a > 0. || o.effects.w >= 8. || v.instance.w > .5
+                    || (((uint)o.effects.z >> 14u) & 3u) != 0u)
+                    o.effects.z += 262144.;
+
                 #ifdef UNITY_UI_CLIP_RECT
                 float4 bounds = clamp(_ClipRect, -2e10, 2e10);
                 float2 pixelSize = o.vertex.w / abs(mul((float2x2)UNITY_MATRIX_P, _ScreenParams.xy));
@@ -496,11 +501,19 @@ Shader "RustamKhonoff/UShape"
             {
                 uint rampFlags = (uint)spec.x;
                 uint type = rampFlags & 7u;
-                float t = q.x + .5;
-                if (type == 2u) t = length(q) * 2.;
-                else if (type == 3u) t = atan2(q.y, q.x) / 6.28318530718 + 1.;
-                else if (type == 4u) t = (abs(q.x) + abs(q.y)) * 2.;
-                t = type == 3u ? frac(t + spec.y) : saturate(t + spec.y);
+                float t;
+                // Only angular gradients pay for atan2. The type is constant across a panel.
+                UNITY_BRANCH
+                if (type == 3u)
+                    t = frac(atan2(q.y, q.x) / 6.28318530718 + 1. + spec.y);
+                else
+                {
+                    t = q.x + .5;
+                    UNITY_BRANCH
+                    if (type == 2u) t = length(q) * 2.;
+                    else if (type == 4u) t = (abs(q.x) + abs(q.y)) * 2.;
+                    t = saturate(t + spec.y);
+                }
                 float x = t * 255.;
                 if ((rampFlags & 8u) != 0u) x = floor(x + .5);
                 return tex2Dlod(_GradientTex, float4((x + .5) / 256., (slot * 3. + lane + .5) / 192., 0, 0)) * tint;
@@ -603,41 +616,57 @@ Shader "RustamKhonoff/UShape"
                 #endif
 
                 #ifndef USHAPE_SPRITE
-                // Gradient, pointer, blink, fill cutoff and unequal border insets use the full path.
-                const uint complexFill = 4u | 16u | (1u << 13u) | (3u << 14u) | (1u << 17u);
+                // Pixels away from every edge only need the fill. The gradient variant keeps
+                // its texture read out of the solid one.
                 #ifdef USHAPE_GRADIENT_CENTER
                 const uint centerFill = 4u;
                 #else
                 const uint centerFill = 0u;
                 #endif
-                #ifdef USHAPE_CHAMFER
-                float centerCornerSize = maxCorner(i.radii);
-                bool canSkipEdges = true;
-                #else
-                float centerCornerSize = i.radii.x;
-                bool canSkipEdges = uniformRadius;
-                #endif
                 UNITY_BRANCH
-                if (canSkipEdges && (flags & complexFill) == centerFill && i.effects.w < 8. && i.instance.w < .5)
+                if ((flags & 4u) == centerFill)
                 {
+                    // The largest corner bounds the distance to the edge for any mix of corners.
+                    float cornerSize = max(max(i.radii.x, i.radii.y), max(i.radii.z, i.radii.w));
                     float2 margin = i.instance.yz - abs(position);
                     float nearestEdge = min(margin.x, margin.y);
                     #ifdef USHAPE_CHAMFER
-                    // The largest cut and the two closest sides bound the distance to any diagonal.
-                    nearestEdge = min(nearestEdge, (margin.x + margin.y - centerCornerSize) * .7071067811865475);
+                    nearestEdge = min(nearestEdge, (margin.x + margin.y - cornerSize) * .7071067811865475);
+                    #else
+                    UNITY_BRANCH
+                    if (max(margin.x, margin.y) < cornerSize)
+                        nearestEdge = cornerSize - length(cornerSize - margin);
                     #endif
                     float insetMargin = nearestEdge - i.effects.x;
                     // Beyond the antialiasing band, fill coverage is one and edge effects are zero.
                     UNITY_BRANCH
-                    if (max(margin.x, margin.y) > centerCornerSize && insetMargin > 0.
-                        && insetMargin * insetMargin > pixelSizeSquared)
+                    if (insetMargin > 0. && insetMargin * insetMargin > pixelSizeSquared)
                     {
-                        #ifdef USHAPE_GRADIENT_CENTER
-                        half4 paint = sampleRamp(i.instance.x, 0., i.fill, i.panelAndFillPoint.zw, i.fillSpec.xw);
-                        return finishSurface(premultiply(paint, 1.), i.color, clipAlpha);
-                        #else
-                        return finishSurface(premultiply(i.fill, 1.), i.color, clipAlpha);
-                        #endif
+                        bool onlyFill = true;
+                        float amount = 1.;
+                        UNITY_BRANCH
+                        if ((flags & 262144u) != 0u)
+                        {
+                            // Inner shadows and Blink usually leave a part of the center untouched.
+                            float centerAa = sqrt(pixelSizeSquared);
+                            onlyFill = (i.instance.w < .5 || frontFace)
+                                && (i.blinkColor.a <= 0. || abs(i.blink.x) >= i.blink.y + i.blink.z)
+                                && (i.effects.w < 8. || !innerShadowsMayContribute(i, centerAa, 0.));
+                            uint centerFillMode = (flags >> 14u) & 3u;
+                            if (centerFillMode != 0u) amount = fillCoverage(i, centerFillMode, centerAa);
+                        }
+                        UNITY_BRANCH
+                        if (onlyFill)
+                        {
+                            if (i.instance.w > .5) clip(_ColorMask - .5);
+                            UNITY_BRANCH
+                            if (amount <= 0.) return finishSurface(0., i.color, clipAlpha);
+                            half4 paint = i.fill;
+                            #ifdef USHAPE_GRADIENT_CENTER
+                            paint = sampleRamp(i.instance.x, 0., paint, i.panelAndFillPoint.zw, i.fillSpec.xw);
+                            #endif
+                            return finishSurface(premultiply(paint, 1.) * amount, i.color, clipAlpha);
+                        }
                     }
                 }
                 #endif
