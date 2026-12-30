@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.IO;
 using UnityEditor;
 using UnityEngine;
 
@@ -6,47 +8,109 @@ namespace UShape
 {
     public static class SpriteShapeBaker
     {
-        private const int MaxSize = 1024;
-        private const float NoDistance = 16_777_216f;
+        public const int DefaultResolution = 512;
+        private const int MaxResolution = 2048;
+        private const int MaxSourceSize = 4096;
 
-        public static SpriteShapeAsset Bake(Sprite sprite, string assetPath)
+        public static SpriteShapeAsset Bake(Sprite sprite, string assetPath) =>
+            Bake(sprite, assetPath, DefaultResolution);
+
+        /// <summary>
+        /// Bakes a sprite. Resolution is the longest side of the result in pixels, without padding.
+        /// Baking over an existing SpriteShapeAsset updates it and keeps every reference to it.
+        /// </summary>
+        public static SpriteShapeAsset Bake(Sprite sprite, string assetPath, int resolution)
         {
             if (!sprite) throw new ArgumentNullException(nameof(sprite));
-            if (AssetDatabase.LoadMainAssetAtPath(assetPath))
-                throw new ArgumentException("Choose a new asset path.", nameof(assetPath));
+            var image = ReadSprite(sprite);
+            image.Coverage = new float[image.Width * image.Height];
+            for (int i = 0; i < image.Coverage.Length; i++) image.Coverage[i] = image.Rgba[i * 4 + 3] / 255f;
 
-            // Read the original texture, including sprites that are packed or have a tight mesh.
-            var original = AssetDatabase.LoadAssetAtPath<Texture2D>(AssetDatabase.GetAssetPath(sprite));
-            if (!original && sprite.packed)
-                throw new ArgumentException("Select a sprite from its original texture.", nameof(sprite));
-            var source = original ? original : sprite.texture;
-            Rect rect = sprite.rect;
-            float scale = Mathf.Min(1f, MaxSize / Mathf.Max(rect.width, rect.height));
-            int width = Mathf.Max(1, Mathf.RoundToInt(rect.width * scale));
-            int height = Mathf.Max(1, Mathf.RoundToInt(rect.height * scale));
-            int padding = Mathf.Clamp(Mathf.CeilToInt(Mathf.Min(width, height) * .25f), 16, 128);
+            int longest = Mathf.Max(image.Width, image.Height);
+            // Beyond twice the source size, extra pixels would only repeat the interpolated outline.
+            int fieldSize = Mathf.Min(CheckResolution(resolution), longest * 2);
+            return Save(sprite.name, image, fieldSize, assetPath);
+        }
+
+        /// <summary>Bakes an SVG file. Paths inside the project start with "Assets/".</summary>
+        public static SpriteShapeAsset BakeSvg(string svgPath, string assetPath, int resolution = DefaultResolution)
+        {
+            string name = Path.GetFileNameWithoutExtension(svgPath);
+            var svg = new SvgImage(File.ReadAllText(svgPath));
+            resolution = CheckResolution(resolution);
+            var size = Fit(svg.AspectRatio, 1, Mathf.Min(resolution * 2, MaxResolution));
+            var image = svg.Render(size.x, size.y);
+            string skipped = string.Join(", ", svg.Unsupported);
+            if (skipped != "")
+                Debug.LogWarning($"{svgPath}: Sprite Shape does not support {skipped}. Convert text and effects to paths before export.");
+            return Save(name, image, resolution, assetPath);
+        }
+
+        private static int CheckResolution(int resolution)
+        {
+            if (resolution < 32 || resolution > MaxResolution)
+                throw new ArgumentOutOfRangeException(nameof(resolution), $"Use a value from 32 to {MaxResolution}.");
+            return resolution;
+        }
+
+        private static Vector2Int Fit(double width, double height, int longest)
+        {
+            double scale = longest / Math.Max(width, height);
+            return new Vector2Int(Math.Max(1, (int)Math.Round(width * scale)), Math.Max(1, (int)Math.Round(height * scale)));
+        }
+
+        private static SpriteShapeAsset Save(string name, ShapeImage image, int resolution, string assetPath)
+        {
+            var existing = AssetDatabase.LoadMainAssetAtPath(assetPath);
+            if (existing && !(existing is SpriteShapeAsset))
+                throw new ArgumentException("Another type of asset already uses this path.", nameof(assetPath));
+
+            var content = Fit(image.Width, image.Height, resolution);
+            int padding = Mathf.Max(16, Mathf.CeilToInt(Mathf.Min(content.x, content.y) * .25f));
             float range = padding - 2;
+            var distances = SilhouetteField.Build(image, content.x, content.y, padding);
+            if (distances == null)
+                throw new ArgumentException("The source needs a visible shape with at least 50% alpha.");
+
+            var shrunk = SilhouetteField.Shrink(image, Math.Min(image.Width, content.x), Math.Min(image.Height, content.y));
+            SilhouetteField.ExtendColors(shrunk, distances, content.x, content.y, padding);
 
             Texture2D art = null;
             Texture2D field = null;
             try
             {
-                art = ReadArtwork(sprite.name, source, rect, width, height);
-                field = BakeField(art, padding, range);
-                var asset = ScriptableObject.CreateInstance<SpriteShapeAsset>();
-                using (var serialized = new SerializedObject(asset))
+                art = CreateArtwork(name, shrunk);
+                field = CreateField(name, distances, content + Vector2Int.one * (2 * padding), range);
+                var asset = existing ? (SpriteShapeAsset)existing : ScriptableObject.CreateInstance<SpriteShapeAsset>();
+                var users = existing ? Suspend(asset) : null;
+                try
                 {
-                    serialized.FindProperty("artwork").objectReferenceValue = art;
-                    serialized.FindProperty("distanceField").objectReferenceValue = field;
-                    serialized.FindProperty("distanceRange").floatValue = range;
-                    serialized.ApplyModifiedPropertiesWithoutUndo();
-                }
+                    if (existing)
+                    {
+                        foreach (var item in AssetDatabase.LoadAllAssetsAtPath(assetPath))
+                            if (item is Texture2D) UnityEngine.Object.DestroyImmediate(item, true);
+                    }
+                    else AssetDatabase.CreateAsset(asset, assetPath);
 
-                AssetDatabase.CreateAsset(asset, assetPath);
-                AssetDatabase.AddObjectToAsset(art, asset);
-                AssetDatabase.AddObjectToAsset(field, asset);
-                AssetDatabase.SaveAssets();
-                AssetDatabase.ImportAsset(assetPath, ImportAssetOptions.ForceSynchronousImport);
+                    AssetDatabase.AddObjectToAsset(art, asset);
+                    AssetDatabase.AddObjectToAsset(field, asset);
+                    using (var serialized = new SerializedObject(asset))
+                    {
+                        serialized.FindProperty("artwork").objectReferenceValue = art;
+                        serialized.FindProperty("distanceField").objectReferenceValue = field;
+                        serialized.FindProperty("distanceRange").floatValue = range;
+                        serialized.FindProperty("contentSize").vector2Value = content;
+                        serialized.ApplyModifiedPropertiesWithoutUndo();
+                    }
+                    EditorUtility.SetDirty(asset);
+                    AssetDatabase.SaveAssets();
+                    AssetDatabase.ImportAsset(assetPath, ImportAssetOptions.ForceSynchronousImport);
+                }
+                finally
+                {
+                    if (users != null)
+                        foreach (var user in users) user.enabled = true;
+                }
                 return AssetDatabase.LoadAssetAtPath<SpriteShapeAsset>(assetPath);
             }
             finally
@@ -56,113 +120,102 @@ namespace UShape
             }
         }
 
-        private static Texture2D ReadArtwork(string name, Texture2D source, Rect rect, int width, int height)
+        // Shapes share materials that hold the old textures. Disabling every user releases them.
+        private static List<SpriteShape> Suspend(SpriteShapeAsset asset)
         {
+            var users = new List<SpriteShape>();
+            foreach (var shape in Resources.FindObjectsOfTypeAll<SpriteShape>())
+            {
+                if (shape.Asset != asset || !shape.isActiveAndEnabled) continue;
+                users.Add(shape);
+            }
+            foreach (var shape in users) shape.enabled = false;
+            return users;
+        }
+
+        private static ShapeImage ReadSprite(Sprite sprite)
+        {
+            // Read the original texture, including sprites that are packed or have a tight mesh.
+            string path = AssetDatabase.GetAssetPath(sprite);
+            var original = AssetDatabase.LoadAssetAtPath<Texture2D>(path);
+            if (!original && sprite.packed)
+                throw new ArgumentException("Select a sprite from its original texture.", nameof(sprite));
+            var source = original ? original : sprite.texture;
+            Rect rect = sprite.rect;
+            var area = new Rect(rect.x / source.width, rect.y / source.height, rect.width / source.width, rect.height / source.height);
+
+            // The file has neither the compression nor the size limit of the imported texture.
+            string extension = Path.GetExtension(path).ToLowerInvariant();
+            if (original && (extension == ".png" || extension == ".jpg" || extension == ".jpeg"))
+            {
+                var file = new Texture2D(2, 2, TextureFormat.RGBA32, false);
+                try
+                {
+                    if (file.LoadImage(File.ReadAllBytes(path))) return ReadPixels(file, area);
+                }
+                finally
+                {
+                    UnityEngine.Object.DestroyImmediate(file);
+                }
+            }
+            return ReadPixels(source, area);
+        }
+
+        private static ShapeImage ReadPixels(Texture2D source, Rect area)
+        {
+            float sourceWidth = area.width * source.width;
+            float sourceHeight = area.height * source.height;
+            float scale = Mathf.Min(1f, MaxSourceSize / Mathf.Max(sourceWidth, sourceHeight));
+            int width = Mathf.Max(1, Mathf.RoundToInt(sourceWidth * scale));
+            int height = Mathf.Max(1, Mathf.RoundToInt(sourceHeight * scale));
             var target = RenderTexture.GetTemporary(width, height, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB);
             var previous = RenderTexture.active;
+            Texture2D copy = null;
             try
             {
-                Graphics.Blit(source, target, new Vector2(rect.width / source.width, rect.height / source.height),
-                    new Vector2(rect.x / source.width, rect.y / source.height));
+                Graphics.Blit(source, target, area.size, area.position);
                 RenderTexture.active = target;
-                var art = new Texture2D(width, height, TextureFormat.RGBA32, false)
-                {
-                    name = name + " Artwork",
-                    wrapMode = TextureWrapMode.Clamp
-                };
-                art.ReadPixels(new Rect(0, 0, width, height), 0, 0, false);
-                return art;
+                copy = new Texture2D(width, height, TextureFormat.RGBA32, false);
+                copy.ReadPixels(new Rect(0, 0, width, height), 0, 0, false);
+                return new ShapeImage { Width = width, Height = height, Rgba = copy.GetRawTextureData() };
             }
             finally
             {
                 RenderTexture.active = previous;
                 RenderTexture.ReleaseTemporary(target);
+                if (copy) UnityEngine.Object.DestroyImmediate(copy);
             }
         }
 
-        private static Texture2D BakeField(Texture2D art, int padding, float range)
+        private static Texture2D CreateArtwork(string name, ShapeImage image)
         {
-            int width = art.width + 2 * padding;
-            int height = art.height + 2 * padding;
-            var inside = new bool[width * height];
-            Color32[] pixels = art.GetPixels32();
-            bool hasSilhouette = false;
-            for (int y = 0; y < art.height; y++)
-            for (int x = 0; x < art.width; x++)
+            var art = new Texture2D(image.Width, image.Height, TextureFormat.RGBA32, true)
             {
-                bool opaque = pixels[y * art.width + x].a >= 128;
-                inside[(y + padding) * width + x + padding] = opaque;
-                hasSilhouette |= opaque;
-            }
-            if (!hasSilhouette)
-                throw new ArgumentException("The source sprite needs pixels with at least 50% alpha.");
+                name = name + " Artwork",
+                wrapMode = TextureWrapMode.Clamp,
+                filterMode = FilterMode.Trilinear
+            };
+            art.SetPixelData(image.Rgba, 0);
+            art.Apply(true, true);
+            return art;
+        }
 
-            var toSolid = new float[inside.Length];
-            var toEmpty = new float[inside.Length];
-            int max = Mathf.Max(width, height);
-            var scratch = new float[max];
-            var sites = new int[max];
-            var breaks = new float[max];
-            BuildDistances(toSolid, inside, true, width, height, scratch, sites, breaks);
-            BuildDistances(toEmpty, inside, false, width, height, scratch, sites, breaks);
+        private static Texture2D CreateField(string name, float[] distances, Vector2Int size, float range)
+        {
+            // Half floats are most precise around zero, which is exactly where the edge lies.
+            var values = new ushort[distances.Length];
+            for (int i = 0; i < values.Length; i++)
+                values[i] = Mathf.FloatToHalf(Mathf.Clamp(distances[i] / range, -1f, 1f));
 
-            var bytes = new byte[inside.Length];
-            for (int i = 0; i < bytes.Length; i++)
+            var field = new Texture2D(size.x, size.y, TextureFormat.RHalf, false, true)
             {
-                float distance = Mathf.Sqrt(inside[i] ? toEmpty[i] : toSolid[i]) - .5f;
-                if (inside[i]) distance = -distance;
-                bytes[i] = (byte)Mathf.RoundToInt(Mathf.Clamp01(.5f + distance / (2 * range)) * 255f);
-            }
-
-            var field = new Texture2D(width, height, TextureFormat.R8, false, true)
-            {
-                name = art.name.Replace(" Artwork", " Distance Field"),
+                name = name + " Distance Field",
                 wrapMode = TextureWrapMode.Clamp,
                 filterMode = FilterMode.Bilinear
             };
-            field.SetPixelData(bytes, 0);
+            field.SetPixelData(values, 0);
             field.Apply(false, true);
-            art.Apply(false, true);
             return field;
-        }
-
-        private static void BuildDistances(float[] field, bool[] inside, bool solid, int width, int height,
-            float[] scratch, int[] sites, float[] breaks)
-        {
-            for (int i = 0; i < inside.Length; i++) field[i] = inside[i] == solid ? 0 : NoDistance;
-            for (int y = 0; y < height; y++) TransformLine(field, y * width, 1, width, scratch, sites, breaks);
-            for (int x = 0; x < width; x++) TransformLine(field, x, width, height, scratch, sites, breaks);
-        }
-
-        private static void TransformLine(float[] field, int start, int stride, int length,
-            float[] costs, int[] sites, float[] breaks)
-        {
-            // Lower envelope of the squared-distance parabolas for this row or column.
-            int last = -1;
-            for (int q = 0; q < length; q++)
-            {
-                float cost = costs[q] = field[start + q * stride];
-                if (cost >= NoDistance) continue;
-                float crossing = float.NegativeInfinity;
-                while (last >= 0)
-                {
-                    int site = sites[last];
-                    crossing = (cost - costs[site] + (q - site) * (q + site)) / (2f * (q - site));
-                    if (crossing > breaks[last]) break;
-                    last--;
-                }
-                sites[++last] = q;
-                breaks[last] = last == 0 ? float.NegativeInfinity : crossing;
-            }
-            if (last < 0) return;
-
-            int k = 0;
-            for (int q = 0; q < length; q++)
-            {
-                while (k < last && breaks[k + 1] < q) k++;
-                int delta = q - sites[k];
-                field[start + q * stride] = delta * delta + costs[sites[k]];
-            }
         }
     }
 }

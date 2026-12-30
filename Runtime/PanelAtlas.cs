@@ -148,6 +148,7 @@ namespace UShape
             material.SetTexture("_SpriteField", asset.DistanceField);
             material.SetTexture("_SpriteArt", asset.Artwork);
             material.SetVector("_SpriteMetrics", asset.Metrics);
+            material.SetVector("_SpriteDecode", asset.Decode);
             spriteMaterials.Add(asset, (material, 1));
             return material;
         }

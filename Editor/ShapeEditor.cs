@@ -31,7 +31,15 @@ namespace UShape
         private int group;
         private bool showInteraction;
         private SerializedObject rects;
-        private Sprite sourceSprite;
+        private static readonly GUIContent SpriteSource = new GUIContent("Source Sprite or SVG",
+            "A sprite, or an .svg file from the Project window.");
+        private static readonly GUIContent BakeResolution = new GUIContent("Resolution",
+            "Longest side of the baked shape. Higher values keep corners sharper and use more memory.");
+        private static readonly int[] Resolutions = { 256, 512, 1024, 2048 };
+        private static readonly GUIContent[] ResolutionLabels =
+            System.Array.ConvertAll(Resolutions, size => new GUIContent(size.ToString()));
+        private Object spriteSource;
+        private int bakeResolution = SpriteShapeBaker.DefaultResolution;
         private static readonly GUIContent RectPositionLabel = new GUIContent("Rect Position", "Anchored position of the RectTransform.");
 
         private void OnEnable()
@@ -203,17 +211,23 @@ namespace UShape
             EditorGUILayout.PropertyField(serializedObject.FindProperty("useSpriteColors"));
             if (serializedObject.isEditingMultipleObjects) return;
 
-            sourceSprite = (Sprite)EditorGUILayout.ObjectField("Source Sprite", sourceSprite, typeof(Sprite), false);
-            using (new EditorGUI.DisabledScope(!sourceSprite))
+            spriteSource = EditorGUILayout.ObjectField(SpriteSource, spriteSource, typeof(Object), false);
+            bakeResolution = EditorGUILayout.IntPopup(BakeResolution, bakeResolution, ResolutionLabels, Resolutions);
+            bool supported = SpriteShapeMenu.IsSource(spriteSource);
+            if (spriteSource && !supported)
+                EditorGUILayout.HelpBox("Use a Sprite or an .svg file. Expand a sprite sheet and pick one of its sprites.", MessageType.Info);
+            using (new EditorGUI.DisabledScope(!supported))
             {
                 if (!GUILayout.Button("Bake Sprite Shape")) return;
             }
-            string path = EditorUtility.SaveFilePanelInProject("Save Sprite Shape", sourceSprite.name + " Shape", "asset",
-                "Choose where to save the reusable sprite distance field.");
+            string current = AssetDatabase.GetAssetPath(asset.objectReferenceValue);
+            string folder = System.IO.Path.GetDirectoryName(current != "" ? current : AssetDatabase.GetAssetPath(spriteSource));
+            string path = EditorUtility.SaveFilePanelInProject("Save Sprite Shape", spriteSource.name + " Shape", "asset",
+                "Replace an existing Sprite Shape to update it everywhere.", folder);
             if (string.IsNullOrEmpty(path)) return;
             try
             {
-                asset.objectReferenceValue = SpriteShapeBaker.Bake(sourceSprite, path);
+                asset.objectReferenceValue = SpriteShapeMenu.Bake(spriteSource, path, bakeResolution);
             }
             catch (System.Exception exception)
             {

@@ -8,6 +8,7 @@ Shader "RustamKhonoff/UShape"
         [HideInInspector] _SpriteField ("Sprite Distance Field", 2D) = "white" {}
         [HideInInspector] _SpriteArt ("Sprite Artwork", 2D) = "white" {}
         [HideInInspector] _SpriteMetrics ("Sprite Metrics", Vector) = (1,1,1,1)
+        [HideInInspector] _SpriteDecode ("Sprite Distance Decode", Vector) = (1,0,0,0)
         _Color ("Tint", Color) = (1,1,1,1)
         _StencilComp ("Stencil Comparison", Float) = 8
         _Stencil ("Stencil ID", Float) = 0
@@ -87,8 +88,9 @@ Shader "RustamKhonoff/UShape"
             sampler2D_float _StyleTex;
             sampler2D _GradientTex;
             #ifdef USHAPE_SPRITE
-            sampler2D _SpriteField, _SpriteArt;
-            float4 _SpriteMetrics;
+            sampler2D_float _SpriteField;
+            sampler2D _SpriteArt;
+            float4 _SpriteMetrics, _SpriteDecode;
             #endif
             half4 _Color;
             float _UShapeBlinkTime;
@@ -397,7 +399,7 @@ Shader "RustamKhonoff/UShape"
             {
                 #ifdef USHAPE_SPRITE
                 float2 uv = p * i.spriteMapping.xy * _SpriteMetrics.xy + .5;
-                return (tex2Dlod(_SpriteField, float4(uv, 0., 0.)).r * 2. - 1.) * i.spriteMapping.z;
+                return (tex2Dlod(_SpriteField, float4(uv, 0., 0.)).r * _SpriteDecode.x + _SpriteDecode.y) * i.spriteMapping.z;
                 #else
                 float panel = panelDistance(p, i.instance.yz, i.radii, uniformRadius);
                 uint side = (uint)i.pointer.x;
@@ -758,7 +760,7 @@ Shader "RustamKhonoff/UShape"
                         #ifdef USHAPE_SPRITE
                         UNITY_BRANCH
                         if ((flags & 65536u) != 0u)
-                            paint *= tex2Dlod(_SpriteArt, float4(position * i.spriteMapping.xy + .5, 0., 0.));
+                            paint *= tex2Dgrad(_SpriteArt, position * i.spriteMapping.xy + .5, dx * i.spriteMapping.xy, dy * i.spriteMapping.xy);
                         #endif
                         half4 fill = premultiply(paint, 1.);
                         UNITY_BRANCH
