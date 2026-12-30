@@ -180,6 +180,9 @@ namespace UShape
         private bool wasBlinkEnabled;
         [SerializeField] private List<ShapeStylePreset> styles;
         internal ShapePressable StylePressable { get; set; }
+        // Shared scratch list. Styles resolve on the main thread, one Shape at a time.
+        private static readonly List<ShapeStyle> LayerStack = new List<ShapeStyle>();
+        private List<StyleLayer> addedStyles;
         private ShapeStyle overrideStyle;
         private ShapeStyle hoveredStyle;
         private ShapeStyle pressedStyle;
@@ -187,7 +190,86 @@ namespace UShape
         private ShapeStyle activeLayers;
         private bool HasTransition => transition?.IsRunning == true || transformMoving;
 
-        /// <summary>Overrides enabled fields of the base style. Interaction styles take priority.</summary>
+        // Keeps what the caller passed, so assets and presets resolve to their current style.
+        private readonly struct StyleLayer
+        {
+            private readonly object source;
+
+            public StyleLayer(object source) => this.source = source;
+
+            public bool Matches(object other) => source is string name
+                ? other is string otherName && string.Equals(name, otherName, StringComparison.Ordinal)
+                : ReferenceEquals(source, other);
+
+            public ShapeStyle Resolve(Shape shape) => source switch
+            {
+                ShapeStyle style => style,
+                ShapeStyleAsset asset => asset ? asset.Style : null,
+                string name => shape.FindPreset(name),
+                _ => null
+            };
+        }
+
+        /// <summary>
+        /// Adds a style on top of the previously added ones without changing the base style.
+        /// Adding an active style again keeps its place and picks up edits to its fields.
+        /// </summary>
+        public void AddStyle(ShapeStyle style)
+        {
+            if (style != null) AddLayer(style);
+        }
+
+        public void AddStyle(ShapeStyleAsset asset)
+        {
+            if (asset) AddLayer(asset);
+        }
+
+        /// <summary>Adds the first preset matching the name. Returns false if absent.</summary>
+        public bool AddStyle(string name)
+        {
+            if (FindPreset(name) == null) return false;
+            AddLayer(name);
+            return true;
+        }
+
+        /// <summary>Removes an added style. Returns false if it was not active.</summary>
+        public bool RemoveStyle(ShapeStyle style) => RemoveLayer(style);
+        public bool RemoveStyle(ShapeStyleAsset asset) => RemoveLayer(asset);
+        public bool RemoveStyle(string name) => RemoveLayer(name);
+
+        /// <summary>Removes every added style. OverrideStyle and interaction styles stay.</summary>
+        public void ClearStyles()
+        {
+            if (addedStyles == null || addedStyles.Count == 0) return;
+            addedStyles.Clear();
+            OnLayersChanged();
+        }
+
+        private void AddLayer(object source)
+        {
+            addedStyles ??= new List<StyleLayer>();
+            if (FindLayer(source) < 0) addedStyles.Add(new StyleLayer(source));
+            OnLayersChanged();
+        }
+
+        private bool RemoveLayer(object source)
+        {
+            int index = FindLayer(source);
+            if (index < 0) return false;
+            addedStyles.RemoveAt(index);
+            OnLayersChanged();
+            return true;
+        }
+
+        private int FindLayer(object source)
+        {
+            if (source == null || addedStyles == null) return -1;
+            for (int i = 0; i < addedStyles.Count; i++)
+                if (addedStyles[i].Matches(source)) return i;
+            return -1;
+        }
+
+        /// <summary>Overrides enabled fields of the base and added styles. Interaction styles take priority.</summary>
         public ShapeStyle OverrideStyle
         {
             get => overrideStyle;
@@ -216,18 +298,30 @@ namespace UShape
         private void ResolveLayers()
         {
             var previousTint = RenderTint;
-            if (overrideStyle == null && hoveredStyle == null && pressedStyle == null)
+            LayerStack.Clear();
+            if (addedStyles != null)
+                foreach (var layer in addedStyles) PushLayer(layer.Resolve(this));
+            PushLayer(overrideStyle);
+            PushLayer(hoveredStyle);
+            PushLayer(pressedStyle);
+            if (LayerStack.Count == 0)
             {
-                activeLayers?.Resolve(null, null, null);
+                activeLayers?.Resolve(LayerStack);
                 activeLayers = null;
             }
             else
             {
                 resolvedStyle ??= new ShapeStyle();
-                resolvedStyle.Resolve(overrideStyle, hoveredStyle, pressedStyle);
+                resolvedStyle.Resolve(LayerStack);
                 activeLayers = resolvedStyle;
+                LayerStack.Clear();
             }
             if (!previousTint.Equals(RenderTint)) DirtyStyleGeometry();
+        }
+
+        private static void PushLayer(ShapeStyle style)
+        {
+            if (style != null) LayerStack.Add(style);
         }
 
         private static T Resolve<T>(ShapeStyleValue<T>? value, T fallback) =>
@@ -356,16 +450,19 @@ namespace UShape
         /// <summary>Applies the first preset matching the name. Returns false if absent.</summary>
         public bool Apply(string name)
         {
-            if (string.IsNullOrEmpty(name) || styles == null) return false;
+            var style = FindPreset(name);
+            if (style == null) return false;
+            Apply(style);
+            return true;
+        }
+
+        private ShapeStyle FindPreset(string name)
+        {
+            if (string.IsNullOrEmpty(name) || styles == null) return null;
             foreach (var preset in styles)
-            {
-                if (preset == null || !string.Equals(preset.name, name, StringComparison.Ordinal)) continue;
-                var style = preset.Value;
-                if (style == null) return false;
-                Apply(style);
-                return true;
-            }
-            return false;
+                if (preset != null && string.Equals(preset.name, name, StringComparison.Ordinal))
+                    return preset.Value;
+            return null;
         }
 
         internal void ApplyShadowStack(PanelShadow[] source, bool outer)

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using UnityEngine;
 
 namespace UShape
@@ -95,16 +96,17 @@ namespace UShape
                 binding.Apply(shape, this);
         }
 
-        internal void Resolve(ShapeStyle external, ShapeStyle hovered, ShapeStyle pressed)
+        /// <summary>Merges layers ordered from lowest to highest priority, field by field.</summary>
+        internal void Resolve(List<ShapeStyle> layers)
         {
             foreach (var binding in Bindings)
-                binding.Resolve(this, external, hovered, pressed);
+                binding.Resolve(this, layers);
         }
 
         private interface IBinding
         {
             void Apply(Shape shape, ShapeStyle source);
-            void Resolve(ShapeStyle destination, ShapeStyle external, ShapeStyle hovered, ShapeStyle pressed);
+            void Resolve(ShapeStyle destination, List<ShapeStyle> layers);
         }
 
         private sealed class StyleBinding<T> : IBinding
@@ -126,17 +128,16 @@ namespace UShape
                 if (value.enabled) write(shape, value.value);
             }
 
-            public void Resolve(ShapeStyle destination, ShapeStyle external, ShapeStyle hovered, ShapeStyle pressed)
+            public void Resolve(ShapeStyle destination, List<ShapeStyle> layers)
             {
                 ref var value = ref field(destination);
-                if (TryResolve(pressed, ref value) || TryResolve(hovered, ref value) || TryResolve(external, ref value))
-                    return;
+                for (int i = layers.Count - 1; i >= 0; i--)
+                    if (TryResolve(layers[i], ref value)) return;
                 value = default;
             }
 
             private bool TryResolve(ShapeStyle source, ref ShapeStyleValue<T> value)
             {
-                if (source == null) return false;
                 ref var candidate = ref field(source);
                 if (candidate.enabled)
                 {
