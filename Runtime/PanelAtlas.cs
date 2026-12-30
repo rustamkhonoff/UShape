@@ -180,7 +180,16 @@ namespace UShape
 
         public static void ReleaseBlinkClock() => blinkClockUsers--;
 
-        private static void UpdateBlinkClock() => Shader.SetGlobalFloat(BlinkTimeId, Time.unscaledTime);
+#if UNITY_EDITOR
+        /// <summary>Seconds on the clock shared by shapes previewed outside Play Mode.</summary>
+        internal static float PreviewTime;
+        private static float BlinkTime => Application.isPlaying ? Time.unscaledTime : PreviewTime;
+#else
+        private const float PreviewTime = 0;
+        private static float BlinkTime => Time.unscaledTime;
+#endif
+
+        private static void UpdateBlinkClock() => Shader.SetGlobalFloat(BlinkTimeId, BlinkTime);
 
         private static void FlushStyles()
         {
@@ -280,8 +289,8 @@ namespace UShape
             }
 
             // Four bits per stroke: two for pattern, two for motion.
-            flags |= EncodeStroke(element.RenderBorderWidth, element.RenderBorderStroke, row, BorderStrokeEntry) << 5;
-            flags |= EncodeStroke(element.RenderOutlineWidth, element.RenderOutlineStroke, row, OutlineStrokeEntry) << 9;
+            flags |= EncodeStroke(element.RenderBorderWidth, element.RenderBorderStroke, element.IsPreviewing, row, BorderStrokeEntry) << 5;
+            flags |= EncodeStroke(element.RenderOutlineWidth, element.RenderOutlineStroke, element.IsPreviewing, row, OutlineStrokeEntry) << 9;
             if (element.HasLiveBlink)
             {
                 flags |= 1 << 13;
@@ -315,12 +324,19 @@ namespace UShape
             WritePaint(row, 8, slot, 2, element.RenderOutline, element.RenderOutlineColor, GetGradient(element.RenderOutline));
         }
 
-        private static int EncodeStroke(float width, PanelStroke stroke, StyleRow row, int entry)
+        private static int EncodeStroke(float width, PanelStroke stroke, bool preview, StyleRow row, int entry)
         {
             if (width <= 0 && !row.IsTransitionTarget) return 0;
             var motion = stroke.motion == StrokeMotion.March && stroke.pattern == StrokePattern.Solid
                 ? StrokeMotion.None
                 : stroke.motion;
+            if (preview && stroke.speed != 0)
+            {
+                // Scene view cameras freeze _Time, so the preview moves the phase itself.
+                // The tiny speed keeps Pulse active in the shader without visible motion.
+                stroke.phase = Mathf.Repeat(stroke.phase + PreviewTime * stroke.speed, 1);
+                stroke.speed = 1e-12f;
+            }
             int mode = (int)stroke.pattern | ((int)motion << 2);
             if (mode != 0)
                 row.Set(entry, new Color(Mathf.Max(.1f, stroke.dashLength), Mathf.Max(0, stroke.gap), stroke.phase, stroke.speed));

@@ -140,7 +140,13 @@ namespace UShape
             {
                 displayedGroup = index;
                 pane.Clear();
-                pane.Add(new IMGUIContainer(() => DrawGroup(index)) { name = "shape-properties-" + index });
+                var properties = new IMGUIContainer(() => DrawGroup(index)) { name = "shape-properties-" + index };
+                pane.Add(properties);
+                // Keeps the preview playhead moving.
+                properties.schedule.Execute(() =>
+                {
+                    if (ShapeEffectPreview.IsPlaying) properties.MarkDirtyRepaint();
+                }).Every(33);
             }
         }
 
@@ -169,6 +175,7 @@ namespace UShape
             if (index == ShapeStyleGUI.Tabs.Length) DrawPresets();
             else new ShapeStyleGUI(serializedObject, target is SpriteShape).Draw(index);
             serializedObject.ApplyModifiedProperties();
+            if (index == 1 || index == 4) ShapeEffectPreview.DrawControls((Shape)target);
         }
 
         private void DrawRectPosition()

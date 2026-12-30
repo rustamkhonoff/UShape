@@ -480,7 +480,23 @@ namespace UShape
         }
 
 
-        internal float BlinkEpoch => blinkEpoch;
+        internal float BlinkEpoch => IsPreviewing ? 0 : blinkEpoch;
+
+#if UNITY_EDITOR
+        [NonSerialized] private bool previewing;
+
+        /// <summary>Plays effects on the preview clock while the Editor is not in Play Mode.</summary>
+        internal bool IsPreviewing => previewing && !Application.isPlaying;
+
+        internal void SetPreview(bool active)
+        {
+            previewing = active;
+            QueueStyleUpdate(false);
+        }
+#else
+        internal bool IsPreviewing => false;
+#endif
+
         internal bool HasLiveBlink => blinkClockRegistered;
         internal PanelAtlas StyleAtlas => atlas;
         internal virtual bool HasRenderableShape => true;
@@ -859,7 +875,7 @@ namespace UShape
                 blinkEpoch = Time.unscaledTime;
             }
 
-            bool needsClock = Application.isPlaying && blink.IsVisible;
+            bool needsClock = (Application.isPlaying || IsPreviewing) && blink.IsVisible;
             if (blinkClockRegistered == needsClock) return;
             blinkClockRegistered = needsClock;
             if (needsClock) PanelAtlas.AcquireBlinkClock();
