@@ -183,6 +183,7 @@ namespace UShape
         // Shared scratch list. Styles resolve on the main thread, one Shape at a time.
         private static readonly List<ShapeStyle> LayerStack = new List<ShapeStyle>();
         private List<StyleLayer> addedStyles;
+        private List<StyleCondition> styleConditions;
         private ShapeStyle overrideStyle;
         private ShapeStyle hoveredStyle;
         private ShapeStyle pressedStyle;
@@ -216,30 +217,146 @@ namespace UShape
         /// </summary>
         public void AddStyle(ShapeStyle style)
         {
-            if (style != null) AddLayer(style);
+            if (style == null) return;
+            Unbind(style);
+            AddLayer(style);
         }
 
         public void AddStyle(ShapeStyleAsset asset)
         {
-            if (asset) AddLayer(asset);
+            if (!asset) return;
+            Unbind(asset);
+            AddLayer(asset);
         }
 
         /// <summary>Adds the first preset matching the name. Returns false if absent.</summary>
         public bool AddStyle(string name)
         {
             if (FindPreset(name) == null) return false;
+            Unbind(name);
             AddLayer(name);
             return true;
         }
 
-        /// <summary>Removes an added style. Returns false if it was not active.</summary>
-        public bool RemoveStyle(ShapeStyle style) => RemoveLayer(style);
-        public bool RemoveStyle(ShapeStyleAsset asset) => RemoveLayer(asset);
-        public bool RemoveStyle(string name) => RemoveLayer(name);
+        /// <summary>Removes an added style and its UseStyle condition. Returns false if it had neither.</summary>
+        public bool RemoveStyle(ShapeStyle style) => Unbind(style) | RemoveLayer(style);
+        public bool RemoveStyle(ShapeStyleAsset asset) => Unbind(asset) | RemoveLayer(asset);
+        public bool RemoveStyle(string name) => Unbind(name) | RemoveLayer(name);
 
-        /// <summary>Removes every added style. OverrideStyle and interaction styles stay.</summary>
+        /// <summary>
+        /// Adds the style when active is true and removes it otherwise. Does nothing if the state is the same,
+        /// so it can be called on every view update.
+        /// </summary>
+        public void UseStyle(ShapeStyle style, bool active) => SetLayer(style, active);
+        public void UseStyle(ShapeStyleAsset asset, bool active) => SetLayer(asset, active && asset);
+
+        /// <summary>Switches the first preset matching the name. Returns false if absent.</summary>
+        public bool UseStyle(string name, bool active)
+        {
+            bool found = FindPreset(name) != null;
+            SetLayer(name, active && found);
+            return found;
+        }
+
+        /// <summary>
+        /// Binds the style to a condition checked now and then once per frame while the Shape is enabled.
+        /// Bind once: a new condition for the same style replaces the previous one. RemoveStyle unbinds it.
+        /// </summary>
+        public void UseStyle(ShapeStyle style, Func<bool> condition)
+        {
+            if (style != null) Bind(style, condition);
+        }
+
+        public void UseStyle(ShapeStyleAsset asset, Func<bool> condition)
+        {
+            if (asset) Bind(asset, condition);
+        }
+
+        /// <summary>Binds the first preset matching the name. Returns false if absent.</summary>
+        public bool UseStyle(string name, Func<bool> condition)
+        {
+            if (FindPreset(name) == null) return false;
+            Bind(name, condition);
+            return true;
+        }
+
+        private readonly struct StyleCondition
+        {
+            public readonly object Source;
+            public readonly Func<bool> IsActive;
+
+            public StyleCondition(object source, Func<bool> isActive)
+            {
+                Source = source;
+                IsActive = isActive;
+            }
+        }
+
+        private void SetLayer(object source, bool active)
+        {
+            Unbind(source);
+            SwitchLayer(source, active);
+        }
+
+        private void SwitchLayer(object source, bool active)
+        {
+            if (source == null || FindLayer(source) >= 0 == active) return;
+            if (active) AddLayer(source);
+            else RemoveLayer(source);
+        }
+
+        private void Bind(object source, Func<bool> condition)
+        {
+            if (condition == null) throw new ArgumentNullException(nameof(condition));
+            Unbind(source);
+            (styleConditions ??= new List<StyleCondition>()).Add(new StyleCondition(source, condition));
+            if (atlas != null) PanelAtlas.WatchConditions(this);
+            UpdateCondition(styleConditions.Count - 1);
+        }
+
+        private bool Unbind(object source)
+        {
+            if (source == null || styleConditions == null) return false;
+            for (int i = 0; i < styleConditions.Count; i++)
+            {
+                if (!new StyleLayer(source).Matches(styleConditions[i].Source)) continue;
+                styleConditions.RemoveAt(i);
+                if (styleConditions.Count == 0) PanelAtlas.UnwatchConditions(this);
+                return true;
+            }
+            return false;
+        }
+
+        internal void UpdateStyleConditions()
+        {
+            // A condition is user code and may rebind styles, so check the list on every step.
+            for (int i = 0; i < styleConditions.Count; i++) UpdateCondition(i);
+        }
+
+        private void UpdateCondition(int index)
+        {
+            var condition = styleConditions[index];
+            bool active;
+            try
+            {
+                active = condition.IsActive();
+            }
+            catch (Exception exception)
+            {
+                // Drop a broken condition instead of logging it every frame.
+                Debug.LogException(exception, this);
+                SetLayer(condition.Source, false);
+                return;
+            }
+            if (index < styleConditions.Count && ReferenceEquals(styleConditions[index].IsActive, condition.IsActive))
+                SwitchLayer(condition.Source, active);
+        }
+
+        /// <summary>Removes every added style and condition. OverrideStyle and interaction styles stay.</summary>
         public void ClearStyles()
         {
+            styleConditions?.Clear();
+            PanelAtlas.UnwatchConditions(this);
             if (addedStyles == null || addedStyles.Count == 0) return;
             addedStyles.Clear();
             OnLayersChanged();
@@ -384,12 +501,14 @@ namespace UShape
             styleDirty = true;
             observersNeedSync = true;
             if (atlas != null) SyncObservedStyles();
+            if (atlas != null && styleConditions?.Count > 0) PanelAtlas.WatchConditions(this);
         }
 
         protected override void OnDisable()
         {
             base.OnDisable();
             PanelAtlas.CancelStyle(this);
+            PanelAtlas.UnwatchConditions(this);
             if (blinkClockRegistered)
             {
                 PanelAtlas.ReleaseBlinkClock();

@@ -27,6 +27,8 @@ namespace UShape
         private static bool flushingStyles;
         private static readonly HashSet<Shape> transitions = new HashSet<Shape>();
         private static readonly List<Shape> advancing = new List<Shape>();
+        private static readonly HashSet<Shape> conditionals = new HashSet<Shape>();
+        private static readonly List<Shape> checking = new List<Shape>();
         private static Shader shader;
         private static readonly int BlinkTimeId = Shader.PropertyToID("_UShapeBlinkTime");
         private static int blinkClockUsers;
@@ -169,6 +171,8 @@ namespace UShape
         public static void CancelStyle(Shape element) => pendingStyles.Remove(element);
         public static void TrackTransition(Shape element) => transitions.Add(element);
         public static void StopTransition(Shape element) => transitions.Remove(element);
+        public static void WatchConditions(Shape element) => conditionals.Add(element);
+        public static void UnwatchConditions(Shape element) => conditionals.Remove(element);
         public static void AcquireBlinkClock()
         {
             if (blinkClockUsers++ == 0) UpdateBlinkClock();
@@ -181,7 +185,9 @@ namespace UShape
         private static void FlushStyles()
         {
             if (blinkClockUsers > 0) UpdateBlinkClock();
-            if (flushingStyles || (pendingStyles.Count == 0 && transitions.Count == 0)) return;
+            if (flushingStyles) return;
+            if (conditionals.Count > 0) CheckConditions();
+            if (pendingStyles.Count == 0 && transitions.Count == 0) return;
             // Padding changes must reach Graphic before the canvas rebuilds. A dirty callback
             // can schedule another element, so flush a separate set.
             var batch = pendingStyles;
@@ -203,6 +209,24 @@ namespace UShape
             {
                 batch.Clear();
                 advancing.Clear();
+                flushingStyles = false;
+            }
+        }
+
+        // Runs before the flush so a changed condition is visible in the same frame.
+        private static void CheckConditions()
+        {
+            flushingStyles = true;
+            try
+            {
+                // Conditions are user code and may enable or disable other shapes.
+                checking.AddRange(conditionals);
+                foreach (var element in checking)
+                    if (element && conditionals.Contains(element)) element.UpdateStyleConditions();
+            }
+            finally
+            {
+                checking.Clear();
                 flushingStyles = false;
             }
         }
